@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160">
+  <defs>
+    <linearGradient id="reef-dark" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#475569" />
+      <stop offset="50%" stop-color="#1e293b" />
+      <stop offset="100%" stop-color="#0f172a" />
+    </linearGradient>
+    <linearGradient id="reef-light" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#94a3b8" />
+      <stop offset="65%" stop-color="#475569" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+  </defs>
+
+  <!-- Jagged dark-slate coastal reef spires -->
+  <g id="reef-spires">
+    <!-- Left sharp spire -->
+    <polygon points="16,130 34,58 58,128" fill="url(#reef-dark)" stroke="#090f1a" stroke-width="2" stroke-linejoin="round" />
+    <polygon points="34,58 37,128 16,130" fill="url(#reef-light)" opacity="0.82" />
+
+    <!-- Tall central jagged spire -->
+    <polygon points="44,132 76,20 112,132" fill="url(#reef-dark)" stroke="#090f1a" stroke-width="2.2" stroke-linejoin="round" />
+    <polygon points="76,20 79,132 44,132" fill="url(#reef-light)" opacity="0.88" />
+    <polyline points="76,20 62,56 44,132" fill="none" stroke="#e2e8f0" stroke-width="1.8" stroke-opacity="0.7" stroke-linejoin="round" />
+
+    <!-- Secondary mid-right spire -->
+    <polygon points="88,132 114,44 140,130" fill="url(#reef-dark)" stroke="#090f1a" stroke-width="2" stroke-linejoin="round" />
+    <polygon points="114,44 114,132 88,132" fill="url(#reef-light)" opacity="0.75" />
+
+    <!-- Low foreground crag -->
+    <polygon points="48,132 64,86 92,132" fill="#1e293b" stroke="#090f1a" stroke-width="1.8" stroke-linejoin="round" />
+    <polygon points="118,132 134,92 148,132" fill="#1e293b" stroke="#090f1a" stroke-width="1.8" stroke-linejoin="round" />
+  </g>
+
+  <!-- Bright white breaking wave foam along waterline so silhouette pops on dark sea -->
+  <g id="waterline-foam">
+    <path d="M 8 130 C 20 120, 32 126, 44 123 C 58 118, 72 126, 86 121 C 102 116, 118 126, 132 122 C 142 120, 148 125, 154 130 C 138 138, 116 135, 98 138 C 76 141, 52 135, 32 138 C 20 139, 12 135, 8 130 Z" fill="#f8fafc" fill-opacity="0.94" stroke="#bae6fd" stroke-width="1.5" stroke-linejoin="round" />
+    <!-- Spray droplets & foam curls -->
+    <path d="M 18 126 Q 32 116 44 122" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" />
+    <path d="M 74 124 Q 90 114 106 122" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" />
+    <circle cx="24" cy="116" r="2.2" fill="#ffffff" />
+    <circle cx="98" cy="113" r="2.4" fill="#ffffff" />
+    <circle cx="138" cy="117" r="2" fill="#e0f2fe" />
+    <!-- Outer water ripple -->
+    <path d="M 14 142 Q 52 146 84 142 T 148 142" fill="none" stroke="#7dd3fc" stroke-width="1.8" stroke-opacity="0.65" stroke-linecap="round" />
+  </g>
+</svg>

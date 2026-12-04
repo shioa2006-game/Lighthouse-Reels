@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" width="240" height="160">
+  <defs>
+    <!-- Moonlit cedar & warm sail gradients harmonizing with boat_small.svg -->
+    <linearGradient id="convoy-hull-grad" x1="18%" y1="0%" x2="82%" y2="100%">
+      <stop offset="0%" stop-color="#bf804d" />
+      <stop offset="55%" stop-color="#87502a" />
+      <stop offset="100%" stop-color="#472614" />
+    </linearGradient>
+    <linearGradient id="convoy-hull-rear-grad" x1="18%" y1="0%" x2="82%" y2="100%">
+      <stop offset="0%" stop-color="#9e673d" />
+      <stop offset="55%" stop-color="#6e4021" />
+      <stop offset="100%" stop-color="#3a1e0f" />
+    </linearGradient>
+    <linearGradient id="convoy-gunwale-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#dba774" />
+      <stop offset="60%" stop-color="#b57a47" />
+      <stop offset="100%" stop-color="#8f582c" />
+    </linearGradient>
+    <linearGradient id="convoy-sail-grad" x1="15%" y1="10%" x2="90%" y2="95%">
+      <stop offset="0%" stop-color="#faf4e4" />
+      <stop offset="60%" stop-color="#e5d4b4" />
+      <stop offset="100%" stop-color="#b89f78" />
+    </linearGradient>
+    <linearGradient id="convoy-sail-rear-grad" x1="15%" y1="10%" x2="90%" y2="95%">
+      <stop offset="0%" stop-color="#f3ead5" />
+      <stop offset="62%" stop-color="#d7c39f" />
+      <stop offset="100%" stop-color="#a78e68" />
+    </linearGradient>
+  </defs>
+
+  <!-- 遠景・上側の小舟 (Rear Escort Boat — slightly upper-left in formation) -->
+  <g id="convoy-boat-rear" data-part="後衛の小舟">
+    <path d="M 16 112 Q 44 114 76 112" fill="none" stroke="#93c5fd" stroke-width="1.3" stroke-opacity="0.34" stroke-linecap="round" />
+    <!-- Hull -->
+    <path d="M 20 96 C 36 100, 66 100, 82 94 C 79 105, 74 112, 66 113 C 48 114, 32 114, 24 112 C 21 109, 20 103, 20 96 Z" fill="url(#convoy-hull-rear-grad)" stroke="#24130a" stroke-width="1.5" stroke-linejoin="round" />
+    <path d="M 20 96 C 36 100, 66 100, 83 93 L 82 96 C 65 102, 36 102, 21 98 Z" fill="#a87042" stroke="#24130a" stroke-width="1" stroke-linejoin="round" />
+    <!-- Mast & sail -->
+    <line x1="51" y1="60" x2="24" y2="96" stroke="#cbd5e1" stroke-width="0.8" stroke-opacity="0.45" />
+    <line x1="51" y1="60" x2="79" y2="94" stroke="#cbd5e1" stroke-width="0.8" stroke-opacity="0.5" />
+    <rect x="49.5" y="58" width="3" height="40" rx="1.4" fill="#6b3e1f" stroke="#24130a" stroke-width="1.1" />
+    <line x1="39" y1="62" x2="66" y2="68" stroke="#855129" stroke-width="2" stroke-linecap="round" />
+    <path d="M 41 63 C 51 66, 60 67, 65 69 C 68 78, 67 86, 61 91 C 53 90, 44 88, 39 85 C 42 78, 43 70, 41 63 Z" fill="url(#convoy-sail-rear-grad)" stroke="#3d2817" stroke-width="1.3" stroke-linejoin="round" />
+    <path d="M 42.5 65 C 44 72, 43.5 79, 41 84" fill="none" stroke="#ffffff" stroke-width="1.1" stroke-opacity="0.55" stroke-linecap="round" />
+    <line x1="38" y1="86" x2="62" y2="91" stroke="#6b3e1f" stroke-width="1.6" stroke-linecap="round" />
+  </g>
+
+  <!-- 中央の小舟 (Mid Formation Boat — staggered center-left) -->
+  <g id="convoy-boat-mid" data-part="中衛の小舟">
+    <path d="M 52 124 Q 90 126 128 124" fill="none" stroke="#93c5fd" stroke-width="1.5" stroke-opacity="0.4" stroke-linecap="round" />
+    <!-- Hull -->
+    <path d="M 56 105 C 76 109, 114 109, 134 102 C 131 115, 125 123, 115 124 C 93 126, 72 126, 61 124 C 57 120, 56 113, 56 105 Z" fill="url(#convoy-hull-grad)" stroke="#24130a" stroke-width="1.7" stroke-linejoin="round" />
+    <path d="M 59 114 C 82 118, 108 118, 130 111" fill="none" stroke="#3b1e0e" stroke-width="1" stroke-opacity="0.6" />
+    <path d="M 55 104 C 76 109, 114 109, 135 101 L 134 105 C 113 112, 76 112, 57 107 Z" fill="url(#convoy-gunwale-grad)" stroke="#24130a" stroke-width="1.1" stroke-linejoin="round" />
+    <!-- Mast & sail -->
+    <line x1="94" y1="53" x2="62" y2="104" stroke="#cbd5e1" stroke-width="0.9" stroke-opacity="0.5" />
+    <line x1="94" y1="53" x2="130" y2="102" stroke="#cbd5e1" stroke-width="0.9" stroke-opacity="0.55" />
+    <rect x="92" y="50" width="3.6" height="56" rx="1.6" fill="#7c4b27" stroke="#24130a" stroke-width="1.2" />
+    <line x1="79" y1="55" x2="113" y2="63" stroke="#9a6337" stroke-width="2.4" stroke-linecap="round" />
+    <path d="M 81 56 C 93 59, 105 62, 112 64 C 116 76, 114 87, 107 94 C 96 93, 85 90, 79 86 C 82 77, 83 66, 81 56 Z" fill="url(#convoy-sail-grad)" stroke="#3d2817" stroke-width="1.4" stroke-linejoin="round" />
+    <path d="M 83 59 C 85 68, 84.5 77, 81.5 85" fill="none" stroke="#ffffff" stroke-width="1.3" stroke-opacity="0.65" stroke-linecap="round" />
+    <line x1="78" y1="87" x2="108" y2="94" stroke="#855129" stroke-width="1.9" stroke-linecap="round" />
+  </g>
+
+  <!-- 先頭の小舟 (Lead Convoy Boat — front right, bow facing 3 o'clock, waterline y=124) -->
+  <g id="convoy-boat-lead" data-part="先頭の小舟">
+    <!-- Moonlit waterline ripples connecting the formation -->
+    <path d="M 26 125 Q 84 128 138 125 T 218 125" fill="none" stroke="#93c5fd" stroke-width="1.9" stroke-opacity="0.48" stroke-linecap="round" />
+    <path d="M 96 131 Q 152 134 206 130" fill="none" stroke="#bae6fd" stroke-width="1.3" stroke-opacity="0.34" stroke-linecap="round" />
+
+    <!-- Stern & bow posts -->
+    <path d="M 102 102 L 106 124 L 194 124 L 205 97 L 199 95 L 189 116 L 111 116 L 106 100 Z" fill="#532d18" stroke="#24130a" stroke-width="1.5" stroke-linejoin="round" />
+
+    <!-- Main curved cedar hull body -->
+    <path d="M 103 103 C 126 108, 178 108, 202 98 C 198 115, 188 126, 174 128 C 146 130, 122 130, 110 127 C 105 123, 103 113, 103 103 Z" fill="url(#convoy-hull-grad)" stroke="#24130a" stroke-width="1.9" stroke-linejoin="round" />
+
+    <!-- Plank seams & moonlit gunwale -->
+    <path d="M 107 114 C 134 119, 170 119, 196 110" fill="none" stroke="#3b1e0e" stroke-width="1.1" stroke-opacity="0.7" />
+    <path d="M 102 102 C 126 108, 178 108, 204 97 L 202 101 C 176 111, 126 111, 104 105 Z" fill="url(#convoy-gunwale-grad)" stroke="#24130a" stroke-width="1.3" stroke-linejoin="round" />
+
+    <!-- Small supply crate on lead boat -->
+    <rect x="131" y="96" width="12" height="10" rx="1.2" fill="#b47a44" stroke="#2b160a" stroke-width="1.2" />
+
+    <!-- Standing rigging stays -->
+    <line x1="154" y1="36" x2="109" y2="102" stroke="#cbd5e1" stroke-width="1" stroke-opacity="0.58" />
+    <line x1="154" y1="36" x2="198" y2="98" stroke="#cbd5e1" stroke-width="1" stroke-opacity="0.65" />
+
+    <!-- Lead mast & yardarm -->
+    <rect x="151.5" y="34" width="4.2" height="70" rx="1.8" fill="#7c4b27" stroke="#24130a" stroke-width="1.4" />
+    <line x1="134" y1="40" x2="176" y2="49" stroke="#9a6337" stroke-width="3" stroke-linecap="round" />
+
+    <!-- Lead curved ivory sail -->
+    <path d="M 136 42 C 151 45, 165 48, 174 50 C 179 65, 177 79, 168 88 C 156 87, 142 84, 134 80 C 138 68, 139 55, 136 42 Z" fill="url(#convoy-sail-grad)" stroke="#3d2817" stroke-width="1.6" stroke-linejoin="round" />
+    <path d="M 138 45 C 141 56, 140 67, 136.5 78" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-opacity="0.74" stroke-linecap="round" />
+    <line x1="133" y1="81" x2="169" y2="88" stroke="#855129" stroke-width="2.2" stroke-linecap="round" />
+
+    <!-- Lead prow lantern — exact center at (206, 98) => norm (206/240, 98/160) -->
+    <path d="M 201 95 C 205 88, 210 88, 206 93" fill="none" stroke="#cbd5e1" stroke-width="1.7" stroke-linecap="round" />
+    <path d="M 202 94 L 210 94 L 208 92 L 204 92 Z" fill="#b48334" stroke="#24130a" stroke-width="1" />
+    <rect x="202.5" y="94.5" width="7" height="7" rx="1.5" fill="#cbd5e1" fill-opacity="0.6" stroke="#855b1c" stroke-width="1.2" />
+    <circle cx="206" cy="98" r="1.9" fill="#fbbf24" fill-opacity="0.55" />
+    <rect x="202" y="101.5" width="8" height="2" rx="0.8" fill="#855b1c" stroke="#24130a" stroke-width="0.9" />
+  </g>
+</svg>

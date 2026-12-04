@@ -1,0 +1,86 @@
+{
+  "schema": [
+    {
+      "name": "startingWindups",
+      "type": "number",
+      "label": "Starting Windups",
+      "default": 3,
+      "min": 1,
+      "max": 5,
+      "step": 1
+    },
+    {
+      "name": "maxWindups",
+      "type": "number",
+      "label": "Max Windups",
+      "default": 5,
+      "min": 3,
+      "max": 8,
+      "step": 1
+    },
+    {
+      "name": "windupRegenPerNight",
+      "type": "number",
+      "label": "Windup Regen Per Night",
+      "default": 2,
+      "min": 1,
+      "max": 4,
+      "step": 1
+    },
+    {
+      "name": "baseRescueScore",
+      "type": "number",
+      "label": "Base Rescue Score",
+      "default": 120,
+      "min": 50,
+      "max": 300,
+      "step": 10
+    },
+    {
+      "name": "simultaneousBonusScore",
+      "type": "number",
+      "label": "Simultaneous Rescue Bonus",
+      "default": 150,
+      "min": 50,
+      "max": 400,
+      "step": 25
+    },
+    {
+      "name": "beamScanDurationSec",
+      "type": "number",
+      "label": "Beam Scan Duration (s)",
+      "default": 0.72,
+      "min": 0.3,
+      "max": 1.5,
+      "step": 0.06
+    },
+    {
+      "name": "defaultMusicVolume",
+      "type": "number",
+      "label": "Default Music Volume",
+      "default": 0.2,
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+    },
+    {
+      "name": "defaultSfxVolume",
+      "type": "number",
+      "label": "Default SFX Volume",
+      "default": 0.6,
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+    }
+  ],
+  "values": {
+    "startingWindups": 3,
+    "maxWindups": 5,
+    "windupRegenPerNight": 2,
+    "baseRescueScore": 120,
+    "simultaneousBonusScore": 150,
+    "beamScanDurationSec": 0.72,
+    "defaultMusicVolume": 0.2,
+    "defaultSfxVolume": 0.6
+  }
+}

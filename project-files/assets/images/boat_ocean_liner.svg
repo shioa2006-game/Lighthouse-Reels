@@ -1,0 +1,182 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 300" width="180" height="300">
+  <defs>
+    <linearGradient id="liner-hull-grad" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#2c3e59" />
+      <stop offset="48%" stop-color="#182438" />
+      <stop offset="100%" stop-color="#0b111c" />
+    </linearGradient>
+    <linearGradient id="liner-keel-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#7f2d24" />
+      <stop offset="60%" stop-color="#9e392d" />
+      <stop offset="100%" stop-color="#5c1b15" />
+    </linearGradient>
+    <linearGradient id="liner-deck-grad" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#fffdf5" />
+      <stop offset="60%" stop-color="#eee2ca" />
+      <stop offset="100%" stop-color="#c9b48f" />
+    </linearGradient>
+    <linearGradient id="liner-gold-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="55%" stop-color="#d49d3a" />
+      <stop offset="100%" stop-color="#8b5e18" />
+    </linearGradient>
+    <linearGradient id="liner-funnel-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#d97742" />
+      <stop offset="55%" stop-color="#b44b28" />
+      <stop offset="100%" stop-color="#6b2612" />
+    </linearGradient>
+    <linearGradient id="liner-steam-grad" x1="0%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#cbd5e1" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#f8fafc" stop-opacity="0.05" />
+    </linearGradient>
+  </defs>
+
+  <!-- 船体 (Hull) — grand deep-sea hull & lower tiers spanning bottom lane, bow facing right (3 o'clock), waterline at y=282 -->
+  <g id="hull" data-part="船体">
+    <!-- Moonlit waterline ripples -->
+    <path d="M 10 282 Q 52 286 92 282 T 170 282" fill="none" stroke="#93c5fd" stroke-width="2.2" stroke-opacity="0.52" stroke-linecap="round" />
+    <path d="M 22 288 Q 92 291 160 288" fill="none" stroke="#bae6fd" stroke-width="1.4" stroke-opacity="0.34" stroke-linecap="round" />
+
+    <!-- Stern rudder -->
+    <path d="M 18 258 L 13 283 L 24 283 L 26 258 Z" fill="#182438" stroke="#090e17" stroke-width="1.4" stroke-linejoin="round" />
+
+    <!-- Main steel-navy ocean liner hull rising to mid-deck, sharp raked prow facing right -->
+    <path d="M 18 198 L 158 198 L 166 206 C 163 238, 155 270, 144 282 C 106 286, 56 286, 26 282 C 19 262, 18 228, 18 198 Z" fill="url(#liner-hull-grad)" stroke="#090e17" stroke-width="2" stroke-linejoin="round" />
+
+    <!-- Crimson lower waterline boot-topping -->
+    <path d="M 22 268 C 66 272, 118 272, 151 268 L 144 282 C 106 286, 56 286, 26 282 Z" fill="url(#liner-keel-grad)" stroke="#090e17" stroke-width="1.4" stroke-linejoin="round" />
+
+    <!-- Brass sheer stripes along hull -->
+    <path d="M 19 208 L 163 208" fill="none" stroke="url(#liner-gold-grad)" stroke-width="2.4" />
+    <path d="M 20 232 L 158 232" fill="none" stroke="url(#liner-gold-grad)" stroke-width="1.8" stroke-opacity="0.82" />
+
+    <!-- Lower hull glowing portholes -->
+    <g fill="#fde68a" fill-opacity="0.72" stroke="#0b111c" stroke-width="1">
+      <circle cx="34" cy="220" r="2.6" />
+      <circle cx="50" cy="220" r="2.6" />
+      <circle cx="66" cy="220" r="2.6" />
+      <circle cx="82" cy="220" r="2.6" />
+      <circle cx="98" cy="220" r="2.6" />
+      <circle cx="114" cy="220" r="2.6" />
+      <circle cx="130" cy="220" r="2.6" />
+      <circle cx="36" cy="248" r="2.5" />
+      <circle cx="54" cy="248" r="2.5" />
+      <circle cx="72" cy="248" r="2.5" />
+      <circle cx="90" cy="248" r="2.5" />
+      <circle cx="108" cy="248" r="2.5" />
+      <circle cx="126" cy="248" r="2.5" />
+    </g>
+
+    <!-- Bow anchor & hawsepipe -->
+    <circle cx="145" cy="244" r="3" fill="#334155" stroke="url(#liner-gold-grad)" stroke-width="1.2" />
+  </g>
+
+  <!-- 上部構造 (Superstructure) — towering multi-tier promenade decks, bridge & twin raked funnels spanning middle & top lanes -->
+  <g id="superstructure" data-part="上部構造">
+    <!-- Gentle moonlit steam wisps from funnels -->
+    <path d="M 54 28 C 46 20, 42 12, 34 8 C 44 6, 56 12, 62 24 Z" fill="url(#liner-steam-grad)" />
+    <path d="M 96 24 C 88 16, 84 9, 75 5 C 86 4, 98 10, 104 20 Z" fill="url(#liner-steam-grad)" />
+
+    <!-- Aft & Fore Signal Masts & Rigging -->
+    <line x1="36" y1="36" x2="22" y2="122" stroke="#cbd5e1" stroke-width="1" stroke-opacity="0.55" />
+    <line x1="36" y1="36" x2="124" y2="30" stroke="#cbd5e1" stroke-width="1" stroke-opacity="0.55" />
+    <line x1="124" y1="30" x2="162" y2="198" stroke="#cbd5e1" stroke-width="1.1" stroke-opacity="0.6" />
+    <rect x="34" y="34" width="3.5" height="90" rx="1.5" fill="#7c4b27" stroke="#1e120d" stroke-width="1.2" />
+    <rect x="122" y="28" width="3.8" height="72" rx="1.5" fill="#7c4b27" stroke="#1e120d" stroke-width="1.2" />
+    <!-- Masthead pennant -->
+    <polygon points="124,28 106,31 124,35" fill="#f59e0b" stroke="#78350f" stroke-width="0.9" />
+
+    <!-- Twin Tall Raked Smokestacks / Funnels (top lane height) -->
+    <path d="M 48 92 L 52 28 L 68 28 L 65 92 Z" fill="url(#liner-funnel-grad)" stroke="#1e0c08" stroke-width="1.6" stroke-linejoin="round" />
+    <path d="M 52 28 L 68 28 L 67.3 39 L 51.3 39 Z" fill="#1e293b" stroke="#0f172a" stroke-width="1.2" />
+    <line x1="51" y1="44" x2="67" y2="44" stroke="url(#liner-gold-grad)" stroke-width="2" />
+
+    <path d="M 90 92 L 94 24 L 110 24 L 107 92 Z" fill="url(#liner-funnel-grad)" stroke="#1e0c08" stroke-width="1.6" stroke-linejoin="round" />
+    <path d="M 94 24 L 110 24 L 109.3 35 L 93.3 35 Z" fill="#1e293b" stroke="#0f172a" stroke-width="1.2" />
+    <line x1="93" y1="40" x2="109" y2="40" stroke="url(#liner-gold-grad)" stroke-width="2" />
+
+    <!-- Upper Boat Deck & Wheelhouse Bridge (Top lane: y=62..118) -->
+    <path d="M 30 92 L 136 92 L 142 120 L 26 120 Z" fill="url(#liner-deck-grad)" stroke="#2d2016" stroke-width="1.8" stroke-linejoin="round" />
+    <!-- Bridge Pilot House -->
+    <path d="M 106 66 L 138 66 L 142 92 L 104 92 Z" fill="#f8f0dc" stroke="#2d2016" stroke-width="1.6" stroke-linejoin="round" />
+    <rect x="103" y="62" width="38" height="6" rx="2" fill="#7c4b27" stroke="#24130a" stroke-width="1.2" />
+    <!-- Glowing Bridge Windows -->
+    <rect x="110" y="72" width="7" height="9" rx="1.5" fill="#fde68a" stroke="#451a03" stroke-width="1.1" />
+    <rect x="120" y="72" width="7" height="9" rx="1.5" fill="#fde68a" stroke="#451a03" stroke-width="1.1" />
+    <rect x="130" y="72" width="6" height="9" rx="1.5" fill="#fde68a" stroke="#451a03" stroke-width="1.1" />
+    <!-- Upper deck gallery windows -->
+    <g fill="#fef3c7" stroke="#451a03" stroke-width="1">
+      <rect x="38" y="99" width="8" height="10" rx="2" />
+      <rect x="52" y="99" width="8" height="10" rx="2" />
+      <rect x="66" y="99" width="8" height="10" rx="2" />
+      <rect x="80" y="99" width="8" height="10" rx="2" />
+      <rect x="94" y="99" width="8" height="10" rx="2" />
+      <rect x="108" y="99" width="8" height="10" rx="2" />
+      <rect x="122" y="99" width="8" height="10" rx="2" />
+    </g>
+
+    <!-- Grand Middle Promenade Decks (Middle lane: y=120..198) -->
+    <path d="M 22 120 L 148 120 L 154 158 L 20 158 Z" fill="url(#liner-deck-grad)" stroke="#2d2016" stroke-width="1.8" stroke-linejoin="round" />
+    <path d="M 19 158 L 155 158 L 160 198 L 18 198 Z" fill="url(#liner-deck-grad)" stroke="#2d2016" stroke-width="1.8" stroke-linejoin="round" />
+
+    <!-- Teak handrails & brass pillars -->
+    <line x1="24" y1="122" x2="148" y2="122" stroke="#7c4b27" stroke-width="2.6" />
+    <line x1="20" y1="160" x2="155" y2="160" stroke="#7c4b27" stroke-width="2.6" />
+    <line x1="18" y1="196" x2="160" y2="196" stroke="#7c4b27" stroke-width="2.6" />
+
+    <!-- Illuminated Grand Salon Arched Windows (2 tiers) -->
+    <g fill="#fde68a" fill-opacity="0.88" stroke="#451a03" stroke-width="1.1">
+      <rect x="30" y="131" width="9" height="14" rx="4" />
+      <rect x="45" y="131" width="9" height="14" rx="4" />
+      <rect x="60" y="131" width="9" height="14" rx="4" />
+      <rect x="75" y="131" width="9" height="14" rx="4" />
+      <rect x="90" y="131" width="9" height="14" rx="4" />
+      <rect x="105" y="131" width="9" height="14" rx="4" />
+      <rect x="120" y="131" width="9" height="14" rx="4" />
+      <rect x="134" y="131" width="8" height="14" rx="3.5" />
+
+      <rect x="28" y="169" width="9" height="15" rx="4" />
+      <rect x="44" y="169" width="9" height="15" rx="4" />
+      <rect x="60" y="169" width="9" height="15" rx="4" />
+      <rect x="76" y="169" width="9" height="15" rx="4" />
+      <rect x="92" y="169" width="9" height="15" rx="4" />
+      <rect x="108" y="169" width="9" height="15" rx="4" />
+      <rect x="124" y="169" width="9" height="15" rx="4" />
+      <rect x="139" y="169" width="8" height="15" rx="3.5" />
+    </g>
+
+    <!-- Lifeboats slung along upper davits -->
+    <path d="M 42 117 Q 54 112 66 117 L 64 123 L 44 123 Z" fill="#b45309" stroke="#2d170b" stroke-width="1.2" />
+    <path d="M 76 117 Q 88 112 100 117 L 98 123 L 78 123 Z" fill="#b45309" stroke="#2d170b" stroke-width="1.2" />
+  </g>
+
+  <!-- ランタン (Lanterns) — 3 distinct brass hull/deck lamps aligned with Top (y=76), Middle (y=166), Bottom (y=256) -->
+  <g id="lanterns" data-part="ランタン">
+    <!-- Top Lane Lamp (y=76, x=149) -->
+    <g id="lantern-top" data-lane="0">
+      <line x1="138" y1="76" x2="149" y2="76" stroke="url(#liner-gold-grad)" stroke-width="2.4" stroke-linecap="round" />
+      <path d="M 144 69 L 154 69 L 151 66 L 147 66 Z" fill="url(#liner-gold-grad)" stroke="#451a03" stroke-width="1" />
+      <rect x="144" y="69.5" width="10" height="12" rx="2" fill="#cbd5e1" fill-opacity="0.6" stroke="#9a6b19" stroke-width="1.4" />
+      <circle cx="149" cy="75.5" r="3" fill="#fbbf24" fill-opacity="0.55" />
+      <rect x="143.5" y="81.5" width="11" height="2.5" rx="1" fill="url(#liner-gold-grad)" stroke="#451a03" stroke-width="0.9" />
+    </g>
+
+    <!-- Middle Lane Lamp (y=166, x=156) -->
+    <g id="lantern-mid" data-lane="1">
+      <line x1="146" y1="166" x2="156" y2="166" stroke="url(#liner-gold-grad)" stroke-width="2.4" stroke-linecap="round" />
+      <path d="M 151 159 L 161 159 L 158 156 L 154 156 Z" fill="url(#liner-gold-grad)" stroke="#451a03" stroke-width="1" />
+      <rect x="151" y="159.5" width="10" height="12" rx="2" fill="#cbd5e1" fill-opacity="0.6" stroke="#9a6b19" stroke-width="1.4" />
+      <circle cx="156" cy="165.5" r="3" fill="#fbbf24" fill-opacity="0.55" />
+      <rect x="150.5" y="171.5" width="11" height="2.5" rx="1" fill="url(#liner-gold-grad)" stroke="#451a03" stroke-width="0.9" />
+    </g>
+
+    <!-- Bottom Lane Lamp (y=256, x=155) -->
+    <g id="lantern-bot" data-lane="2">
+      <line x1="145" y1="256" x2="155" y2="256" stroke="url(#liner-gold-grad)" stroke-width="2.4" stroke-linecap="round" />
+      <path d="M 150 249 L 160 249 L 157 246 L 153 246 Z" fill="url(#liner-gold-grad)" stroke="#451a03" stroke-width="1" />
+      <rect x="150" y="249.5" width="10" height="12" rx="2" fill="#cbd5e1" fill-opacity="0.6" stroke="#9a6b19" stroke-width="1.4" />
+      <circle cx="155" cy="255.5" r="3" fill="#fbbf24" fill-opacity="0.55" />
+      <rect x="149.5" y="261.5" width="11" height="2.5" rx="1" fill="url(#liner-gold-grad)" stroke="#451a03" stroke-width="0.9" />
+    </g>
+  </g>
+</svg>

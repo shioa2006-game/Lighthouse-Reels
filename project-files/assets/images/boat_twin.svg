@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 260" width="180" height="260">
+  <defs>
+    <!-- Warm cedar & teak catamaran hulls lit from top-left moonlight -->
+    <linearGradient id="twin-hull-grad" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#c4834e" />
+      <stop offset="52%" stop-color="#8b522a" />
+      <stop offset="100%" stop-color="#482411" />
+    </linearGradient>
+    <linearGradient id="twin-gunwale-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#e2ae78" />
+      <stop offset="65%" stop-color="#b97d49" />
+      <stop offset="100%" stop-color="#895328" />
+    </linearGradient>
+    <linearGradient id="twin-deck-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#a86d3e" />
+      <stop offset="55%" stop-color="#7c4b27" />
+      <stop offset="100%" stop-color="#4f2d16" />
+    </linearGradient>
+    <linearGradient id="twin-sail-grad" x1="12%" y1="8%" x2="88%" y2="95%">
+      <stop offset="0%" stop-color="#fffaf0" />
+      <stop offset="62%" stop-color="#ebd9b8" />
+      <stop offset="100%" stop-color="#bfa57d" />
+    </linearGradient>
+    <linearGradient id="twin-brass-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="55%" stop-color="#d49d3a" />
+      <stop offset="100%" stop-color="#855a16" />
+    </linearGradient>
+  </defs>
+
+  <!-- 連絡甲板 (Cross-Deck) — sturdy timber beams & planked bridge joining the upper (y=75) and lower (y=195) hulls -->
+  <g id="cross-deck" data-part="連絡甲板">
+    <!-- Fore & aft structural cross-beams (aka beams) -->
+    <rect x="46" y="76" width="11" height="122" rx="3" fill="url(#twin-deck-grad)" stroke="#24130a" stroke-width="1.6" />
+    <rect x="116" y="76" width="11" height="122" rx="3" fill="url(#twin-deck-grad)" stroke="#24130a" stroke-width="1.6" />
+
+    <!-- Central cross-deck walkway planking -->
+    <rect x="52" y="84" width="68" height="106" rx="4" fill="url(#twin-deck-grad)" stroke="#24130a" stroke-width="1.6" />
+    <g stroke="#361c0d" stroke-width="1.1" stroke-opacity="0.72">
+      <line x1="65" y1="86" x2="65" y2="188" />
+      <line x1="79" y1="86" x2="79" y2="188" />
+      <line x1="93" y1="86" x2="93" y2="188" />
+      <line x1="107" y1="86" x2="107" y2="188" />
+    </g>
+
+    <!-- Rope lashings & brass corner cleats on cross-beams -->
+    <g fill="url(#twin-brass-grad)" stroke="#361c0d" stroke-width="0.9">
+      <rect x="44" y="82" width="15" height="4.5" rx="1.5" />
+      <rect x="114" y="82" width="15" height="4.5" rx="1.5" />
+      <rect x="44" y="185" width="15" height="4.5" rx="1.5" />
+      <rect x="114" y="185" width="15" height="4.5" rx="1.5" />
+    </g>
+
+    <!-- Coiled hemp rigging & lantern locker on cross-deck -->
+    <rect x="74" y="128" width="24" height="16" rx="2.5" fill="#9a6337" stroke="#2b160a" stroke-width="1.3" />
+    <line x1="74" y1="136" x2="98" y2="136" stroke="#452310" stroke-width="1.1" />
+    <ellipse cx="62" cy="112" rx="6" ry="3.5" fill="#d4b07a" stroke="#4a3117" stroke-width="1.1" />
+  </g>
+
+  <!-- 上側船体・帆 (Upper Hull & Sail) — lane center y=75, waterline y=91, mast top y=24, bow facing right -->
+  <g id="hull-upper" data-part="上側船体">
+    <!-- Subtle moonlit waterline ripple -->
+    <path d="M 22 92 Q 62 95 96 92 T 164 92" fill="none" stroke="#93c5fd" stroke-width="1.9" stroke-opacity="0.48" stroke-linecap="round" />
+
+    <!-- Upper cedar hull body -->
+    <path d="M 28 69 C 58 74, 126 74, 155 64 C 151 80, 140 91, 126 93 C 92 95, 58 95, 38 92 C 32 88, 29 79, 28 69 Z" fill="url(#twin-hull-grad)" stroke="#24130a" stroke-width="1.9" stroke-linejoin="round" />
+    <!-- Plank seam & upper gunwale -->
+    <path d="M 32 80 C 68 85, 118 85, 150 76" fill="none" stroke="#3b1e0e" stroke-width="1.2" stroke-opacity="0.7" />
+    <path d="M 27 68 C 58 74, 126 74, 157 63 L 155 68 C 124 77, 58 77, 29 72 Z" fill="url(#twin-gunwale-grad)" stroke="#24130a" stroke-width="1.3" stroke-linejoin="round" />
+
+    <!-- Upper rigging & mast -->
+    <line x1="90" y1="26" x2="34" y2="69" stroke="#cbd5e1" stroke-width="1" stroke-opacity="0.58" />
+    <line x1="90" y1="26" x2="150" y2="65" stroke="#cbd5e1" stroke-width="1" stroke-opacity="0.65" />
+    <rect x="88" y="24" width="4.2" height="51" rx="1.8" fill="#7c4b27" stroke="#24130a" stroke-width="1.3" />
+    <line x1="68" y1="30" x2="115" y2="38" stroke="#9a6337" stroke-width="2.8" stroke-linecap="round" />
+
+    <!-- Upper curved sail -->
+    <path d="M 70 31 C 86 35, 103 37, 113 39 C 118 51, 116 62, 107 69 C 93 68, 78 65, 68 61 C 72 51, 73 41, 70 31 Z" fill="url(#twin-sail-grad)" stroke="#3d2817" stroke-width="1.5" stroke-linejoin="round" />
+    <path d="M 72 34 C 75 43, 74 52, 70 59" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-opacity="0.72" stroke-linecap="round" />
+    <line x1="67" y1="62" x2="108" y2="69" stroke="#855129" stroke-width="2.2" stroke-linecap="round" />
+
+    <!-- Upper bow brass lantern (center 155, 68) -->
+    <path d="M 150 65 C 154 59, 158 59, 155 64" fill="none" stroke="#cbd5e1" stroke-width="1.6" stroke-linecap="round" />
+    <rect x="151.5" y="64.5" width="7" height="7" rx="1.5" fill="#cbd5e1" fill-opacity="0.6" stroke="#855b1c" stroke-width="1.2" />
+    <circle cx="155" cy="68" r="1.9" fill="#fbbf24" fill-opacity="0.55" />
+    <rect x="151" y="71.5" width="8" height="2" rx="0.8" fill="#855b1c" stroke="#24130a" stroke-width="0.9" />
+  </g>
+
+  <!-- 下側船体・帆 (Lower Hull & Sail) — lane center y=195, waterline y=211, mast top y=144, bow facing right -->
+  <g id="hull-lower" data-part="下側船体">
+    <!-- Subtle moonlit waterline ripple -->
+    <path d="M 22 212 Q 62 215 96 212 T 164 212" fill="none" stroke="#93c5fd" stroke-width="1.9" stroke-opacity="0.48" stroke-linecap="round" />
+    <path d="M 36 217 Q 92 220 150 217" fill="none" stroke="#bae6fd" stroke-width="1.2" stroke-opacity="0.32" stroke-linecap="round" />
+
+    <!-- Lower cedar hull body -->
+    <path d="M 28 189 C 58 194, 126 194, 155 184 C 151 200, 140 211, 126 213 C 92 215, 58 215, 38 212 C 32 208, 29 199, 28 189 Z" fill="url(#twin-hull-grad)" stroke="#24130a" stroke-width="1.9" stroke-linejoin="round" />
+    <!-- Plank seam & upper gunwale -->
+    <path d="M 32 200 C 68 205, 118 205, 150 196" fill="none" stroke="#3b1e0e" stroke-width="1.2" stroke-opacity="0.7" />
+    <path d="M 27 188 C 58 194, 126 194, 157 183 L 155 188 C 124 197, 58 197, 29 192 Z" fill="url(#twin-gunwale-grad)" stroke="#24130a" stroke-width="1.3" stroke-linejoin="round" />
+
+    <!-- Lower rigging & mast -->
+    <line x1="90" y1="146" x2="34" y2="189" stroke="#cbd5e1" stroke-width="1" stroke-opacity="0.58" />
+    <line x1="90" y1="146" x2="150" y2="185" stroke="#cbd5e1" stroke-width="1" stroke-opacity="0.65" />
+    <rect x="88" y="144" width="4.2" height="51" rx="1.8" fill="#7c4b27" stroke="#24130a" stroke-width="1.3" />
+    <line x1="68" y1="150" x2="115" y2="158" stroke="#9a6337" stroke-width="2.8" stroke-linecap="round" />
+
+    <!-- Lower curved sail -->
+    <path d="M 70 151 C 86 155, 103 157, 113 159 C 118 171, 116 182, 107 189 C 93 188, 78 185, 68 181 C 72 171, 73 161, 70 151 Z" fill="url(#twin-sail-grad)" stroke="#3d2817" stroke-width="1.5" stroke-linejoin="round" />
+    <path d="M 72 154 C 75 163, 74 172, 70 179" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-opacity="0.72" stroke-linecap="round" />
+    <line x1="67" y1="182" x2="108" y2="189" stroke="#855129" stroke-width="2.2" stroke-linecap="round" />
+
+    <!-- Lower bow brass lantern (center 155, 188) -->
+    <path d="M 150 185 C 154 179, 158 179, 155 184" fill="none" stroke="#cbd5e1" stroke-width="1.6" stroke-linecap="round" />
+    <rect x="151.5" y="184.5" width="7" height="7" rx="1.5" fill="#cbd5e1" fill-opacity="0.6" stroke="#855b1c" stroke-width="1.2" />
+    <circle cx="155" cy="188" r="1.9" fill="#fbbf24" fill-opacity="0.55" />
+    <rect x="151" y="191.5" width="8" height="2" rx="0.8" fill="#855b1c" stroke="#24130a" stroke-width="0.9" />
+  </g>
+</svg>

@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <linearGradient id="dawn-sky" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#607191" />
+      <stop offset="48%" stop-color="#c99386" />
+      <stop offset="100%" stop-color="#f6d5aa" />
+    </linearGradient>
+    <radialGradient id="dawn-sun" cx="46%" cy="84%" r="55%">
+      <stop offset="0%" stop-color="#fff4d6" stop-opacity="0.92" />
+      <stop offset="45%" stop-color="#f7be85" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#f7be85" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="workshop-wall" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2a1d17" />
+      <stop offset="55%" stop-color="#3c2a20" />
+      <stop offset="100%" stop-color="#231712" />
+    </linearGradient>
+    <linearGradient id="timber-beam" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#4e3629" />
+      <stop offset="100%" stop-color="#261812" />
+    </linearGradient>
+    <linearGradient id="workbench-top" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#6f4c36" />
+      <stop offset="100%" stop-color="#3d281c" />
+    </linearGradient>
+  </defs>
+
+  <!-- Timber workshop interior wall -->
+  <rect x="0" y="0" width="1600" height="900" fill="url(#workshop-wall)" />
+
+  <!-- Subtle horizontal timber plank lines -->
+  <g stroke="#1b110c" stroke-width="2" stroke-opacity="0.45">
+    <line x1="0" y1="150" x2="1600" y2="150" />
+    <line x1="0" y1="260" x2="1600" y2="260" />
+    <line x1="0" y1="370" x2="1600" y2="370" />
+    <line x1="0" y1="480" x2="1600" y2="480" />
+    <line x1="0" y1="590" x2="1600" y2="590" />
+  </g>
+
+  <!-- Central wide arched coastal window showing calm early-dawn sea -->
+  <g id="arched-window">
+    <path d="M 380 560 L 380 310 Q 800 140 1220 310 L 1220 560 Z" fill="url(#dawn-sky)" stroke="#1e130e" stroke-width="14" stroke-linejoin="round" />
+    <!-- Soft morning sun glow over sea -->
+    <path d="M 380 560 L 380 310 Q 800 140 1220 310 L 1220 560 Z" fill="url(#dawn-sun)" />
+    <!-- Calm dawn sea inside window -->
+    <rect x="387" y="485" width="826" height="68" fill="#5e708b" fill-opacity="0.72" />
+    <path d="M 880 485 Q 990 430 1120 448 L 1213 460 L 1213 485 Z" fill="#464a5d" fill-opacity="0.7" />
+    <!-- Window mullions -->
+    <line x1="650" y1="240" x2="650" y2="560" stroke="#36241b" stroke-width="12" />
+    <line x1="950" y1="240" x2="950" y2="560" stroke="#36241b" stroke-width="12" />
+    <line x1="380" y1="365" x2="1220" y2="365" stroke="#36241b" stroke-width="12" />
+    <!-- Window sill -->
+    <rect x="356" y="554" width="888" height="22" rx="4" fill="#4e3628" stroke="#1e130e" stroke-width="3" />
+  </g>
+
+  <!-- Wooden ceiling beams & corner structural pillars -->
+  <g id="timber-structure">
+    <rect x="0" y="0" width="1600" height="92" fill="url(#timber-beam)" />
+    <polygon points="460,92 520,92 490,0 440,0" fill="#3a271d" />
+    <polygon points="1140,92 1080,92 1110,0 1160,0" fill="#3a271d" />
+    <!-- Left & right framing posts with diagonal knee braces -->
+    <rect x="0" y="0" width="160" height="900" fill="#231712" />
+    <rect x="1440" y="0" width="160" height="900" fill="#231712" />
+    <polygon points="160,92 280,92 160,210" fill="#352319" />
+    <polygon points="1440,92 1320,92 1440,210" fill="#352319" />
+  </g>
+
+  <!-- Quiet wooden workbench in lower third -->
+  <g id="workbench">
+    <rect x="120" y="612" width="1360" height="36" rx="4" fill="url(#workbench-top)" stroke="#1b110c" stroke-width="3" />
+    <rect x="150" y="648" width="1300" height="252" fill="#241812" />
+    <rect x="240" y="648" width="54" height="252" fill="#38251c" />
+    <rect x="1306" y="648" width="54" height="252" fill="#38251c" />
+    <!-- Subtle warm dawn wash across workbench -->
+    <ellipse cx="800" cy="616" rx="420" ry="18" fill="#f7c996" fill-opacity="0.16" />
+  </g>
+</svg>

@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <linearGradient id="night-sky" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#050b16" />
+      <stop offset="55%" stop-color="#0b192e" />
+      <stop offset="100%" stop-color="#142b47" />
+    </linearGradient>
+    <linearGradient id="night-sea" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#132944" />
+      <stop offset="40%" stop-color="#0b1a30" />
+      <stop offset="100%" stop-color="#060f1d" />
+    </linearGradient>
+    <radialGradient id="moon-halo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#e2e8f0" stop-opacity="0.28" />
+      <stop offset="55%" stop-color="#93c5fd" stop-opacity="0.09" />
+      <stop offset="100%" stop-color="#93c5fd" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="horizon-mist" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#7fa4cc" stop-opacity="0" />
+      <stop offset="50%" stop-color="#9cc0e4" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#7fa4cc" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="moon-path" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#dbeafe" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#93c5fd" stop-opacity="0.02" />
+    </linearGradient>
+  </defs>
+
+  <!-- Deep navy-indigo night sky -->
+  <rect x="0" y="0" width="1600" height="440" fill="url(#night-sky)" />
+
+  <!-- Sparse, quiet night stars -->
+  <g fill="#e2e8f0" opacity="0.45">
+    <circle cx="720" cy="84" r="1.4" />
+    <circle cx="860" cy="132" r="1.1" />
+    <circle cx="980" cy="68" r="1.5" />
+    <circle cx="1090" cy="182" r="1" />
+    <circle cx="1360" cy="96" r="1.5" />
+    <circle cx="1475" cy="154" r="1.2" />
+    <circle cx="1290" cy="230" r="1" />
+    <circle cx="790" cy="210" r="1.1" />
+  </g>
+
+  <!-- Crescent moon & restrained soft halo positioned over the sea zone -->
+  <g id="moon">
+    <circle cx="1180" cy="142" r="130" fill="url(#moon-halo)" />
+    <path d="M 1192 114 A 28 28 0 1 0 1192 168 A 22 26 0 1 1 1192 114 Z" fill="#eef4fb" fill-opacity="0.88" />
+  </g>
+
+  <!-- Soft distant night cloud bands -->
+  <path d="M 620 230 Q 820 205 1040 230 T 1480 225 L 1600 240 L 1600 310 L 620 310 Z" fill="#18304d" fill-opacity="0.32" />
+
+  <!-- Subtle distant coastal headland & island silhouettes along horizon -->
+  <path d="M 0 438 L 0 402 Q 180 390 360 416 Q 520 430 680 434 L 680 438 Z" fill="#091526" fill-opacity="0.85" />
+  <path d="M 1120 438 Q 1240 422 1350 428 Q 1470 404 1600 416 L 1600 438 Z" fill="#0a1628" fill-opacity="0.82" />
+
+  <!-- Quiet horizontal sea surface -->
+  <rect x="0" y="438" width="1600" height="462" fill="url(#night-sea)" />
+
+  <!-- Soft horizon mist -->
+  <rect x="0" y="405" width="1600" height="72" fill="url(#horizon-mist)" />
+
+  <!-- Soft moonlit shimmer path & horizontal water bands -->
+  <polygon points="1130,438 1230,438 1340,900 1020,900" fill="url(#moon-path)" />
+  <g stroke="#93c5fd" stroke-opacity="0.16" stroke-linecap="round">
+    <line x1="680" y1="472" x2="1520" y2="472" stroke-width="1.5" />
+    <line x1="740" y1="536" x2="1440" y2="536" stroke-width="1.6" />
+    <line x1="690" y1="612" x2="1540" y2="612" stroke-width="1.8" />
+    <line x1="780" y1="696" x2="1480" y2="696" stroke-width="2" />
+    <line x1="700" y1="788" x2="1560" y2="788" stroke-width="2" />
+  </g>
+</svg>
