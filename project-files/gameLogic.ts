@@ -2,6 +2,7 @@ import {
   BoatSpawnEntry,
   BoatType,
   CAMPAIGN_FINAL_NIGHT,
+  COLLECTOR_MULTIPLIER,
   NIGHTS_PER_CHAPTER,
   NIGHT_CAMPAIGN_CONFIGS,
   NightCampaignConfig,
@@ -20,6 +21,7 @@ import {
 
 export {
   CAMPAIGN_FINAL_NIGHT,
+  COLLECTOR_MULTIPLIER,
   PLAYABLE_FINAL_NIGHT,
   getChapterForNight,
   getNightCampaignConfig,
@@ -189,8 +191,7 @@ export const OPTICAL_PARTS: Record<OpticalPartId, OpticalPartDef> = {
     name: '集光器',
     shortLabel: '集光器',
     symbol: '⇥',
-    description:
-      '上下の隣接する段の入力光を自段に集め（元の段は0）、floor(合計×1.5)を直進させる。',
+    description: `上下の隣接する段の入力光を自段に集め（元の段は0）、合計を${COLLECTOR_MULTIPLIER}倍（×${COLLECTOR_MULTIPLIER}）にして直進させる。`,
     bgColor: '#2d2312',
     borderColor: '#eab308',
     glowColor: 'rgba(234, 179, 8, 0.58)',
@@ -271,6 +272,308 @@ export function canNudgeCol(
     nextCost += c === col ? Math.abs(nextOffset) : Math.abs(nudgeOffsets[c] ?? 0);
   }
   return nextCost <= springs;
+}
+
+export function isMirrorPart(
+  part: OpticalPartId,
+): part is 'mirrorUp' | 'mirrorDown' {
+  return part === 'mirrorUp' || part === 'mirrorDown';
+}
+
+export function flipMirrorPart(part: OpticalPartId): OpticalPartId {
+  if (part === 'mirrorUp') return 'mirrorDown';
+  if (part === 'mirrorDown') return 'mirrorUp';
+  return part;
+}
+
+export function getMirrorSlotKey(col: number, slotIdx: number): string {
+  return `${col}:${slotIdx}`;
+}
+
+export function calcMirrorFlipSpringCost(flippedCount: number): number {
+  const safeCount = Math.max(0, Math.trunc(flippedCount || 0));
+  return Math.max(0, safeCount - 1);
+}
+
+function toReadonlySlotKeySet(
+  flippedSlotIds?: ReadonlySet<string> | readonly string[],
+): ReadonlySet<string> | null {
+  if (!flippedSlotIds) return null;
+  if (Array.isArray(flippedSlotIds)) {
+    return flippedSlotIds.length > 0 ? new Set(flippedSlotIds) : null;
+  }
+  const setLike = flippedSlotIds as ReadonlySet<string>;
+  return setLike.size > 0 ? setLike : null;
+}
+
+/**
+ * Filters `flippedSlotIds` strictly to physical mirror slots (`mirrorUp` / `mirrorDown`,
+ * `!hasSeagull`) currently inside the 3-row visible window (`row = 0, 1, 2`).
+ */
+export function getVisibleFlippedSlotIds(
+  reels: readonly ReelRing[],
+  positions: readonly number[],
+  flippedSlotIds?: ReadonlySet<string> | readonly string[],
+): Set<string> {
+  const result = new Set<string>();
+  const sourceSet = toReadonlySlotKeySet(flippedSlotIds);
+  if (!sourceSet) return result;
+
+  for (let col = 0; col < reels.length; col++) {
+    const ring = reels[col];
+    if (!ring || ring.length === 0) continue;
+    const basePos = positions[col] ?? 0;
+    for (let row = 0; row < NUM_ROWS; row++) {
+      const actualSlotIdx = wrapSlot(basePos + row, ring.length);
+      const slotKey = getMirrorSlotKey(col, actualSlotIdx);
+      if (!sourceSet.has(slotKey)) continue;
+      const slot = ring[actualSlotIdx];
+      if (!getSlotHasSeagull(slot) && isMirrorPart(getSlotPartType(slot))) {
+        result.add(slotKey);
+      }
+    }
+  }
+  return result;
+}
+
+export function hasVisibleFlippableMirror(
+  reels: readonly ReelRing[],
+  positions: readonly number[],
+): boolean {
+  for (let col = 0; col < reels.length; col++) {
+    const ring = reels[col];
+    if (!ring || ring.length === 0) continue;
+    const basePos = positions[col] ?? 0;
+    for (let row = 0; row < NUM_ROWS; row++) {
+      const actualSlotIdx = wrapSlot(basePos + row, ring.length);
+      const slot = ring[actualSlotIdx];
+      if (!getSlotHasSeagull(slot) && isMirrorPart(getSlotPartType(slot))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export interface PlannedAdjustSpringCost {
+  nudgeCost: number;
+  flipCost: number;
+  totalCost: number;
+  visibleFlippedCount: number;
+  visibleFlippedSlotIds: Set<string>;
+}
+
+export function calcPlannedAdjustSpringCost(
+  reels: readonly ReelRing[],
+  positions: readonly number[],
+  nudgeOffsets: readonly number[],
+  flippedSlotIds?: ReadonlySet<string> | readonly string[],
+): PlannedAdjustSpringCost {
+  const nudgeCost = calcNudgeCost(nudgeOffsets);
+  const visibleFlippedSlotIds = getVisibleFlippedSlotIds(
+    reels,
+    positions,
+    flippedSlotIds,
+  );
+  const visibleFlippedCount = visibleFlippedSlotIds.size;
+  const flipCost = calcMirrorFlipSpringCost(visibleFlippedCount);
+  return {
+    nudgeCost,
+    flipCost,
+    totalCost: nudgeCost + flipCost,
+    visibleFlippedCount,
+    visibleFlippedSlotIds,
+  };
+}
+
+export function canNudgeColWithFlips(params: {
+  reels: readonly ReelRing[];
+  stoppedIndices: readonly number[];
+  nudgeOffsets: readonly number[];
+  flippedSlotIds?: ReadonlySet<string> | readonly string[];
+  col: number;
+  dir: 1 | -1;
+  springs: number;
+}): {
+  allowed: boolean;
+  reason?: 'out_of_range' | 'insufficient_springs';
+  nextOffset: number;
+  nextPositions: number[];
+  remainingFlippedSlotIds: Set<string>;
+  cost: PlannedAdjustSpringCost;
+} {
+  const {reels, stoppedIndices, nudgeOffsets, flippedSlotIds, col, dir, springs} =
+    params;
+  const currentPositions = reels.map((ring, c) =>
+    wrapSlot((stoppedIndices[c] ?? 0) + (nudgeOffsets[c] ?? 0), ring.length),
+  );
+  const currentCost = calcPlannedAdjustSpringCost(
+    reels,
+    currentPositions,
+    nudgeOffsets,
+    flippedSlotIds,
+  );
+  if (col < 0 || col >= reels.length) {
+    return {
+      allowed: false,
+      reason: 'out_of_range',
+      nextOffset: nudgeOffsets[col] ?? 0,
+      nextPositions: currentPositions,
+      remainingFlippedSlotIds: currentCost.visibleFlippedSlotIds,
+      cost: currentCost,
+    };
+  }
+  const nextOffset = (nudgeOffsets[col] ?? 0) + dir;
+  if (nextOffset < -MAX_NUDGE_OFFSET || nextOffset > MAX_NUDGE_OFFSET) {
+    return {
+      allowed: false,
+      reason: 'out_of_range',
+      nextOffset,
+      nextPositions: currentPositions,
+      remainingFlippedSlotIds: currentCost.visibleFlippedSlotIds,
+      cost: currentCost,
+    };
+  }
+
+  const nextOffsets = reels.map((_, c) =>
+    c === col ? nextOffset : (nudgeOffsets[c] ?? 0),
+  );
+  const nextPositions = reels.map((ring, c) =>
+    wrapSlot((stoppedIndices[c] ?? 0) + nextOffsets[c], ring.length),
+  );
+  const nextCost = calcPlannedAdjustSpringCost(
+    reels,
+    nextPositions,
+    nextOffsets,
+    flippedSlotIds,
+  );
+
+  if (nextCost.totalCost > springs) {
+    return {
+      allowed: false,
+      reason: 'insufficient_springs',
+      nextOffset,
+      nextPositions,
+      remainingFlippedSlotIds: nextCost.visibleFlippedSlotIds,
+      cost: nextCost,
+    };
+  }
+
+  return {
+    allowed: true,
+    nextOffset,
+    nextPositions,
+    remainingFlippedSlotIds: nextCost.visibleFlippedSlotIds,
+    cost: nextCost,
+  };
+}
+
+export function toggleMirrorFlip(params: {
+  reels: readonly ReelRing[];
+  positions: readonly number[];
+  nudgeOffsets: readonly number[];
+  flippedSlotIds?: ReadonlySet<string> | readonly string[];
+  col: number;
+  row: number;
+  springs: number;
+}): {
+  accepted: boolean;
+  reason?: 'not_mirror' | 'seagull' | 'insufficient_springs';
+  slotKey: string;
+  isNowFlipped: boolean;
+  nextFlippedSlotIds: Set<string>;
+  cost: PlannedAdjustSpringCost;
+} {
+  const {reels, positions, nudgeOffsets, flippedSlotIds, col, row, springs} =
+    params;
+  const currentCost = calcPlannedAdjustSpringCost(
+    reels,
+    positions,
+    nudgeOffsets,
+    flippedSlotIds,
+  );
+  const ring = reels[col];
+  if (!ring || ring.length === 0 || row < 0 || row >= NUM_ROWS) {
+    return {
+      accepted: false,
+      reason: 'not_mirror',
+      slotKey: '',
+      isNowFlipped: false,
+      nextFlippedSlotIds: currentCost.visibleFlippedSlotIds,
+      cost: currentCost,
+    };
+  }
+
+  const actualSlotIdx = wrapSlot((positions[col] ?? 0) + row, ring.length);
+  const slot = ring[actualSlotIdx];
+  const slotKey = getMirrorSlotKey(col, actualSlotIdx);
+
+  if (!isMirrorPart(getSlotPartType(slot))) {
+    return {
+      accepted: false,
+      reason: 'not_mirror',
+      slotKey,
+      isNowFlipped: false,
+      nextFlippedSlotIds: currentCost.visibleFlippedSlotIds,
+      cost: currentCost,
+    };
+  }
+  if (getSlotHasSeagull(slot)) {
+    return {
+      accepted: false,
+      reason: 'seagull',
+      slotKey,
+      isNowFlipped: false,
+      nextFlippedSlotIds: currentCost.visibleFlippedSlotIds,
+      cost: currentCost,
+    };
+  }
+
+  if (currentCost.visibleFlippedSlotIds.has(slotKey)) {
+    const nextSet = new Set(currentCost.visibleFlippedSlotIds);
+    nextSet.delete(slotKey);
+    const nextCost = calcPlannedAdjustSpringCost(
+      reels,
+      positions,
+      nudgeOffsets,
+      nextSet,
+    );
+    return {
+      accepted: true,
+      slotKey,
+      isNowFlipped: false,
+      nextFlippedSlotIds: nextCost.visibleFlippedSlotIds,
+      cost: nextCost,
+    };
+  }
+
+  const candidateSet = new Set(currentCost.visibleFlippedSlotIds);
+  candidateSet.add(slotKey);
+  const candidateCost = calcPlannedAdjustSpringCost(
+    reels,
+    positions,
+    nudgeOffsets,
+    candidateSet,
+  );
+
+  if (candidateCost.totalCost > springs) {
+    return {
+      accepted: false,
+      reason: 'insufficient_springs',
+      slotKey,
+      isNowFlipped: false,
+      nextFlippedSlotIds: currentCost.visibleFlippedSlotIds,
+      cost: currentCost,
+    };
+  }
+
+  return {
+    accepted: true,
+    slotKey,
+    isNowFlipped: true,
+    nextFlippedSlotIds: candidateCost.visibleFlippedSlotIds,
+    cost: candidateCost,
+  };
 }
 
 export function calcIrradiationSpringBonuses(
@@ -523,6 +826,8 @@ export interface OpticsCellTrace {
   amplifiedByRowMatch: boolean;
   blockedBySeagull: boolean;
   partType: OpticalPartId;
+  effectivePartType: OpticalPartId;
+  isMirrorFlipped: boolean;
   emberValue: number;
 }
 
@@ -588,6 +893,7 @@ export interface OpticsSolution {
   visibleParts: [OpticalPartId[], OpticalPartId[], OpticalPartId[]]; // [row][col]
   visibleEmberValues: [number[], number[], number[]]; // [row][col]
   visibleSeagulls: [boolean[], boolean[], boolean[]]; // [row][col]
+  visibleFlippedMirrors: [boolean[], boolean[], boolean[]]; // [row][col]
   cellIn: number[][]; // [row][col]
   cellInputs: number[][]; // [col][row]
   cellOut: number[][]; // [row][col]
@@ -669,7 +975,7 @@ export function applyOpticalPart(
     case 'lens4':
       return safeIn * 4;
     case 'collector':
-      return Math.floor(safeIn * 1.5);
+      return Math.floor(safeIn * COLLECTOR_MULTIPLIER);
   }
 }
 
@@ -701,12 +1007,14 @@ export function solveOptics(
   reels: readonly ReelRing[],
   positions: readonly number[],
   wickLevel = DEFAULT_WICK_LEVEL,
+  flippedSlotIds?: ReadonlySet<string> | readonly string[],
 ): OpticsSolution {
   const numCols = Math.max(1, reels.length);
   const safeWickLevel = Math.max(
     DEFAULT_WICK_LEVEL,
     Math.min(MAX_WICK_LEVEL, Math.trunc(wickLevel) || DEFAULT_WICK_LEVEL),
   );
+  const flippedSet = toReadonlySlotKeySet(flippedSlotIds);
   const visibleParts: [OpticalPartId[], OpticalPartId[], OpticalPartId[]] = [
     [],
     [],
@@ -714,6 +1022,7 @@ export function solveOptics(
   ];
   const visibleEmberValues: [number[], number[], number[]] = [[], [], []];
   const visibleSeagulls: [boolean[], boolean[], boolean[]] = [[], [], []];
+  const visibleFlippedMirrors: [boolean[], boolean[], boolean[]] = [[], [], []];
   const cellIn: number[][] = Array.from({length: NUM_ROWS}, () =>
     Array<number>(numCols).fill(0),
   );
@@ -749,10 +1058,21 @@ export function solveOptics(
       });
     }
     for (let col = 0; col < numCols; col++) {
-      const slot = getExposedSlot(reels[col] ?? [], positions[col] ?? 0, row);
-      visibleParts[row][col] = getSlotPartType(slot);
+      const ring = reels[col] ?? [];
+      const actualSlotIdx =
+        ring.length > 0 ? wrapSlot((positions[col] ?? 0) + row, ring.length) : 0;
+      const slot = ring.length > 0 ? ring[actualSlotIdx] : 'glass';
+      const origPart = getSlotPartType(slot);
+      const hasGull = getSlotHasSeagull(slot);
+      visibleParts[row][col] = origPart;
       visibleEmberValues[row][col] = getSlotEmberValue(slot);
-      visibleSeagulls[row][col] = getSlotHasSeagull(slot);
+      visibleSeagulls[row][col] = hasGull;
+      visibleFlippedMirrors[row][col] = Boolean(
+        !hasGull &&
+          isMirrorPart(origPart) &&
+          flippedSet &&
+          flippedSet.has(getMirrorSlotKey(col, actualSlotIdx)),
+      );
     }
   }
 
@@ -831,20 +1151,22 @@ export function solveOptics(
       const part = visibleParts[row][col];
       const emberVal = visibleEmberValues[row][col];
       const blockedBySeagull = visibleSeagulls[row][col];
+      const isMirrorFlipped = !blockedBySeagull && visibleFlippedMirrors[row][col];
+      const effectivePart = isMirrorFlipped ? flipMirrorPart(part) : part;
       const outVal = blockedBySeagull
         ? 0
-        : applyOpticalPart(inVal, part, emberVal);
+        : applyOpticalPart(inVal, effectivePart, emberVal);
       cellOut[row][col] = outVal;
 
       const isBoostPart =
-        part === 'flame1' ||
-        part === 'flame2' ||
-        part === 'flame3' ||
-        part === 'ember' ||
-        part === 'lens2' ||
-        part === 'lens3' ||
-        part === 'lens4' ||
-        part === 'collector';
+        effectivePart === 'flame1' ||
+        effectivePart === 'flame2' ||
+        effectivePart === 'flame3' ||
+        effectivePart === 'ember' ||
+        effectivePart === 'lens2' ||
+        effectivePart === 'lens3' ||
+        effectivePart === 'lens4' ||
+        effectivePart === 'collector';
       const amplifiedByPart =
         !blockedBySeagull &&
         isBoostPart &&
@@ -862,15 +1184,17 @@ export function solveOptics(
         amplifiedByRowMatch: false,
         blockedBySeagull,
         partType: part,
+        effectivePartType: effectivePart,
+        isMirrorFlipped,
         emberValue: emberVal,
       };
 
       if (outVal > 0) {
-        const targets = getTargetRows(row, part);
+        const targets = getTargetRows(row, effectivePart);
         for (const targetRow of targets) {
-          const isBranch = part === 'prism' && targetRow !== row;
+          const isBranch = effectivePart === 'prism' && targetRow !== row;
           const isBend =
-            (part === 'mirrorUp' || part === 'mirrorDown') &&
+            (effectivePart === 'mirrorUp' || effectivePart === 'mirrorDown') &&
             targetRow !== row;
           if (col < numCols - 1) {
             cellIn[targetRow][col + 1] += outVal;
@@ -889,7 +1213,7 @@ export function solveOptics(
               toCol: col + 1,
               toRow: targetRow,
               amount: outVal,
-              partType: part,
+              partType: effectivePart,
               isBranch,
               isBend,
             });
@@ -910,7 +1234,7 @@ export function solveOptics(
               toCol: numCols,
               toRow: targetRow,
               amount: outVal,
-              partType: part,
+              partType: effectivePart,
               isBranch,
               isBend,
             });
@@ -982,6 +1306,7 @@ export function solveOptics(
     visibleParts,
     visibleEmberValues,
     visibleSeagulls,
+    visibleFlippedMirrors,
     cellIn,
     cellInputs,
     cellOut,
@@ -5345,6 +5670,7 @@ export interface ShineCommitInput {
   springs: number;
   springsMax: number;
   nudgeOffsets?: readonly number[];
+  flippedSlotIds?: ReadonlySet<string> | readonly string[];
   boats: readonly TurnResolutionBoatInput[];
   trust: number;
   linerStatus: LinerStatus;
@@ -5373,6 +5699,8 @@ export interface ShineCommitResult {
   nextReels: ReelRing[];
   emberGrowths: EmberGrowthRecord[];
   clearedSeagulls: SeagullClearRecord[];
+  spentNudgeSprings: number;
+  spentFlipSprings: number;
   spentSprings: number;
   springBonuses: {matchBonus: number; rescueBonus: number; totalBonus: number};
   nextSprings: number;
@@ -5418,7 +5746,12 @@ export interface ShineCommitResult {
 export function commitShineIrradiation(
   input: ShineCommitInput,
 ): ShineCommitResult {
-  const solution = solveOptics(input.reels, input.positions, input.wickLevel);
+  const solution = solveOptics(
+    input.reels,
+    input.positions,
+    input.wickLevel,
+    input.flippedSlotIds,
+  );
   const allocation = allocateLightToBoats(input.boats, solution.laneOutputs);
 
   const rescuedBoats: TurnResolutionResult['rescuedBoats'] = [];
@@ -5599,7 +5932,15 @@ export function commitShineIrradiation(
   }
 
   const earnedStars = allocation.earnedStars;
-  const spentSprings = calcNudgeCost(input.nudgeOffsets ?? []);
+  const adjustCost = calcPlannedAdjustSpringCost(
+    input.reels,
+    input.positions,
+    input.nudgeOffsets ?? [],
+    input.flippedSlotIds,
+  );
+  const spentNudgeSprings = adjustCost.nudgeCost;
+  const spentFlipSprings = adjustCost.flipCost;
+  const spentSprings = adjustCost.totalCost;
   const springBonuses = calcIrradiationSpringBonuses(
     solution.matchedRows.length,
     rescuedBoats.length,
@@ -5675,6 +6016,8 @@ export function commitShineIrradiation(
     nextReels,
     emberGrowths,
     clearedSeagulls,
+    spentNudgeSprings,
+    spentFlipSprings,
     spentSprings,
     springBonuses,
     nextSprings,

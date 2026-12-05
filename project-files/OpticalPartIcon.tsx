@@ -1,4 +1,5 @@
 import React, {useId} from 'react';
+import {COLLECTOR_MULTIPLIER} from './constants';
 import {OPTICAL_PARTS, OpticalPartId, clampEmberValue} from './gameLogic';
 import {Language, formatPartDisplayName} from './i18n';
 
@@ -7,6 +8,9 @@ export interface OpticalPartIconProps {
   emberValue?: number;
   boostFlash?: number; // 0..1 momentary wavefront boost brightness
   hideValueBadge?: boolean;
+  effectiveRow?: 0 | 1 | 2;
+  isFlipped?: boolean;
+  interactiveMirror?: boolean;
   className?: string;
   size?: number | string;
   lang?: Language;
@@ -33,7 +37,7 @@ export function getOpticalPartValueBadge(
     case 'lens4':
       return {text: '×4', color: '#e0f2fe'};
     case 'collector':
-      return {text: '×1.5', color: '#fef08a'};
+      return {text: `×${COLLECTOR_MULTIPLIER}`, color: '#fef08a'};
     default:
       return null;
   }
@@ -53,6 +57,9 @@ export const OpticalPartIcon: React.FC<OpticalPartIconProps> = ({
   emberValue = 1,
   boostFlash = 0,
   hideValueBadge = false,
+  effectiveRow,
+  isFlipped = false,
+  interactiveMirror = false,
   className = '',
   size = '100%',
   lang = 'en' as Language,
@@ -60,7 +67,33 @@ export const OpticalPartIcon: React.FC<OpticalPartIconProps> = ({
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const safeEmberVal = clampEmberValue(emberValue);
   const part = OPTICAL_PARTS[partId];
-  const partName = formatPartDisplayName(lang, partId, safeEmberVal);
+  const isMirror = partId === 'mirrorUp' || partId === 'mirrorDown';
+  const effectiveMirrorType: 'mirrorUp' | 'mirrorDown' | null = isMirror
+    ? isFlipped
+      ? partId === 'mirrorUp'
+        ? 'mirrorDown'
+        : 'mirrorUp'
+      : partId
+    : null;
+  const mirrorOrientation: 'up' | 'down' | 'straight' | null =
+    effectiveMirrorType === null
+      ? null
+      : effectiveRow === undefined
+        ? effectiveMirrorType === 'mirrorUp'
+          ? 'up'
+          : 'down'
+        : effectiveMirrorType === 'mirrorUp'
+          ? effectiveRow === 0
+            ? 'straight'
+            : 'up'
+          : effectiveRow === 2
+            ? 'straight'
+            : 'down';
+  const basePartName = formatPartDisplayName(lang, partId, safeEmberVal);
+  const partName =
+    isMirror && isFlipped
+      ? `${basePartName} (${lang === 'ja' ? '反転中' : 'Flipped'})`
+      : basePartName;
   const flash = Math.max(0, Math.min(1, boostFlash));
 
   const valueBadge = getOpticalPartValueBadge(partId, safeEmberVal);
@@ -73,6 +106,8 @@ export const OpticalPartIcon: React.FC<OpticalPartIconProps> = ({
       width={size}
       height={size}
       data-boost-flash={flash > 0.05 ? 'true' : undefined}
+      data-mirror-orientation={mirrorOrientation ?? undefined}
+      data-mirror-flipped={isMirror ? (isFlipped ? 'true' : 'false') : undefined}
       style={
         flash > 0.02
           ? {
@@ -443,10 +478,10 @@ export const OpticalPartIcon: React.FC<OpticalPartIconProps> = ({
         </g>
       )}
 
-      {partId === 'mirrorUp' && (
-        <g>
+      {isMirror && mirrorOrientation === 'up' && (
+        <g data-mirror-plate="slash-up">
           <circle cx="48" cy="48" r="24" fill={`url(#glow-${uid})`} />
-          {/* Brass mirror backing & reflective plate */}
+          {/* Brass mirror backing & reflective plate angled ／ (bottom-left to top-right) */}
           <polygon
             points="21,81 79,23 86,30 28,88"
             fill="#854d0e"
@@ -491,9 +526,10 @@ export const OpticalPartIcon: React.FC<OpticalPartIconProps> = ({
         </g>
       )}
 
-      {partId === 'mirrorDown' && (
-        <g>
+      {isMirror && mirrorOrientation === 'down' && (
+        <g data-mirror-plate="backslash-down">
           <circle cx="48" cy="52" r="24" fill={`url(#glow-${uid})`} />
+          {/* Brass mirror backing & reflective plate angled ＼ (top-left to bottom-right) */}
           <polygon
             points="21,19 79,77 86,70 28,12"
             fill="#854d0e"
@@ -535,6 +571,130 @@ export const OpticalPartIcon: React.FC<OpticalPartIconProps> = ({
             strokeLinejoin="round"
           />
           <circle cx="49" cy="50" r="4.2" fill="#ffffff" />
+        </g>
+      )}
+
+      {isMirror && mirrorOrientation === 'straight' && (
+        <g data-mirror-plate="horizontal-straight">
+          <circle cx="50" cy="50" r="24" fill={`url(#glow-${uid})`} />
+          {/* Horizontal reflective mirror plate ─ aligned to the blocking edge (top for row 0, bottom for row 2) */}
+          {effectiveMirrorType === 'mirrorUp' ? (
+            <>
+              <rect
+                x="14"
+                y="16"
+                width="72"
+                height="9"
+                rx="3"
+                fill="#854d0e"
+                stroke="#d97706"
+                strokeWidth="1.6"
+              />
+              <line
+                x1="15"
+                y1="26"
+                x2="85"
+                y2="26"
+                stroke={`url(#mirror-face-${uid})`}
+                strokeWidth="5.8"
+                strokeLinecap="round"
+              />
+            </>
+          ) : (
+            <>
+              <rect
+                x="14"
+                y="75"
+                width="72"
+                height="9"
+                rx="3"
+                fill="#854d0e"
+                stroke="#d97706"
+                strokeWidth="1.6"
+              />
+              <line
+                x1="15"
+                y1="74"
+                x2="85"
+                y2="74"
+                stroke={`url(#mirror-face-${uid})`}
+                strokeWidth="5.8"
+                strokeLinecap="round"
+              />
+            </>
+          )}
+          {/* Straight pass-through light cue */}
+          <path
+            d="M8 50 L72 50"
+            fill="none"
+            stroke="#08101c"
+            strokeWidth="11"
+            strokeLinecap="round"
+          />
+          <path
+            d="M8 50 L72 50"
+            fill="none"
+            stroke="#fde047"
+            strokeWidth="6.5"
+            strokeLinecap="round"
+          />
+          <polygon
+            points="92,50 67,34 67,66"
+            fill="#fef08a"
+            stroke="#08101c"
+            strokeWidth="2.6"
+            strokeLinejoin="round"
+          />
+          <circle cx="49" cy="50" r="4" fill="#ffffff" />
+        </g>
+      )}
+
+      {/* Subtle tap-to-flip cue on unflipped interactive Night mirrors */}
+      {isMirror && interactiveMirror && !isFlipped && (
+        <g opacity="0.62" data-mirror-tap-cue="true">
+          <circle
+            cx="84"
+            cy="16"
+            r="11"
+            fill="#071525"
+            fillOpacity="0.82"
+            stroke="#94a3b8"
+            strokeWidth="1.6"
+          />
+          <path
+            d="M81.8 20.6 A5 5 0 1 1 88.7 14.3"
+            fill="none"
+            stroke="#e2e8f0"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+          <polygon points="89.8,17.2 85.8,15.2 89.6,12.2" fill="#e2e8f0" />
+        </g>
+      )}
+
+      {/* Crisp small rotate/flip badge (↻) when mirror is temporarily flipped */}
+      {isMirror && isFlipped && (
+        <g data-mirror-flip-badge="true">
+          <circle
+            cx="82"
+            cy="18"
+            r="15"
+            fill="#071728"
+            fillOpacity="0.96"
+            stroke="#67e8f9"
+            strokeWidth="2.8"
+          />
+          <path
+            d="M79.3 23.9 A6.5 6.5 0 1 1 88.1 15.8"
+            fill="none"
+            stroke="#fde047"
+            strokeWidth="2.8"
+            strokeLinecap="round"
+          />
+          <polygon
+            points="89.6,19.4 84.4,16.8 89.4,12.6"
+            fill="#fde047"
+          />
         </g>
       )}
 

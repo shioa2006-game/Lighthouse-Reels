@@ -10,6 +10,8 @@ export const NIGHTS_PER_CHAPTER = 4;
 export const TOTAL_CAMPAIGN_CHAPTERS = 5;
 export const CAMPAIGN_FINAL_NIGHT =
   NIGHTS_PER_CHAPTER * TOTAL_CAMPAIGN_CHAPTERS;
+/** Post-gather optical multiplier for the Collector (`type: 'collector'`) part. */
+export const COLLECTOR_MULTIPLIER = 2;
 
 export type BoatType =
   | 'small'

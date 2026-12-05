@@ -1,4 +1,5 @@
 import {
+  COLLECTOR_MULTIPLIER,
   NIGHT_CAMPAIGN_CONFIGS,
   getNightCampaignConfig,
   hasNightConfig,
@@ -267,7 +268,7 @@ export const PART_TRANSLATIONS: Record<
       name: '集光器',
       shortLabel: '集光器',
       shopLabel: '集光器',
-      description: '隣接段の光を集めfloor(×1.5)。',
+      description: `隣接段の光を集め合計を${COLLECTOR_MULTIPLIER}倍（×${COLLECTOR_MULTIPLIER}）にして直進。`,
     },
   },
   en: {
@@ -341,7 +342,7 @@ export const PART_TRANSLATIONS: Record<
       name: 'Collector',
       shortLabel: 'Collector',
       shopLabel: 'Collector',
-      description: 'Gathers adjacent lanes, outputs floor(×1.5).',
+      description: `Gathers adjacent lanes and doubles the total (×${COLLECTOR_MULTIPLIER}).`,
     },
   },
 };
@@ -869,9 +870,11 @@ export const UI_TEXT = {
     playAgain: 'もう一度第一夜から',
     howToTitle: '月影の灯室 — 遊び方',
     bannerNoSpringsTitle: 'ゼンマイが足りません！',
-    bannerNoSpringsSub: '0の方向へ戻すとゼンマイを返還できます',
+    bannerNoSpringsSub: '0の方向へ戻すか鏡の反転を解除するとゼンマイを返還できます',
     bannerNoSpringsForLockTitle: 'ゼンマイが足りません！',
     bannerNoSpringsForLockSub: '固定1列につきゼンマイ1が必要です',
+    bannerNoSpringsForFlipSub: '2個目以降の鏡反転はゼンマイ1が必要です（別の鏡を戻すと返還）',
+    mirrorFlipFirstHint: '鏡をタップで反転。1個無料',
     bannerLockPhaseTitle: '固定は「まわす」前（回転前）のみ予約できます',
     bannerMaxLockTitle: '最大2列まで固定できます',
     bannerMaxLockSub: '最低1列は回転させる必要があります',
@@ -1046,9 +1049,11 @@ export const UI_TEXT = {
     playAgain: 'Play Again from Night 1',
     howToTitle: 'Lighthouse Reels — How to Play',
     bannerNoSpringsTitle: 'Not enough Springs!',
-    bannerNoSpringsSub: 'Nudge back toward 0 to refund a Spring',
+    bannerNoSpringsSub: 'Nudge back toward 0 or unflip a mirror to refund a Spring',
     bannerNoSpringsForLockTitle: 'Not enough Springs!',
     bannerNoSpringsForLockSub: 'Locking a reel costs 1 Spring',
+    bannerNoSpringsForFlipSub: '2nd+ mirror flip costs 1 Spring (unflip a mirror or reset nudge to refund)',
+    mirrorFlipFirstHint: 'Tap a mirror to flip it. First flip is free.',
     bannerLockPhaseTitle: 'Locks can only be toggled before pressing Spin',
     bannerMaxLockTitle: 'Up to 2 reels can be locked',
     bannerMaxLockSub: 'At least 1 reel must spin each turn',
@@ -1137,6 +1142,22 @@ export function formatMusicToggle(lang: Language, muted: boolean): string {
 
 export function formatAssistToggle(assistOn: boolean): string {
   return `Assist: ${assistOn ? 'On' : 'Off'}`;
+}
+
+export function formatMirrorFlipAria(
+  lang: Language,
+  partId: OpticalPartId,
+  isFlipped: boolean,
+): string {
+  const baseName = PART_TRANSLATIONS[lang][partId].name;
+  if (lang === 'ja') {
+    return isFlipped
+      ? `${baseName}（一時反転中・タップで元に戻す）`
+      : `${baseName}（タップで一時反転）`;
+  }
+  return isFlipped
+    ? `${baseName} (Temporarily flipped — tap to revert)`
+    : `${baseName} (Tap to flip temporarily)`;
 }
 
 export function formatNudgeAria(
@@ -2320,7 +2341,7 @@ export function formatFullPartDetails(
       case 'prism':
         return '入った光を直進させつつ、上下に隣接する段へも同じ強さで全量分配します（例：中段のプリズムに光4が入ると、上・中・下のすべてに4届きます。入力0なら0）。';
       case 'collector':
-        return '同じ列の上下に隣接する段へ入ってきた光を自段に集め（元の段は0になり）、合計に ×1.5（小数点以下切り捨て：floor(合計×1.5)）した光を直進させます。';
+        return `同じ列の上下に隣接する段へ入ってきた光を自段に集め（元の段は0になり）、合計を${COLLECTOR_MULTIPLIER}倍（×${COLLECTOR_MULTIPLIER}）にして直進させます。`;
     }
   }
   switch (partId) {
@@ -2347,7 +2368,7 @@ export function formatFullPartDetails(
     case 'prism':
       return 'Sends the full incoming light straight ahead and to all adjacent lanes (e.g. light 4 into the middle lane sends 4 to top, middle, and bottom each; 0 stays 0).';
     case 'collector':
-      return 'Gathers incoming light from adjacent upper/lower rows in the same column into its own row (setting donor rows to 0), then outputs floor(sum × 1.5) straight ahead.';
+      return `Gathers incoming light from adjacent upper/lower rows in the same column into its own row (setting donor rows to 0), then doubles the total (×${COLLECTOR_MULTIPLIER}) straight ahead.`;
   }
 }
 
@@ -2656,7 +2677,7 @@ export const HELP_CONTENT: Record<Language, HelpModalContent> = {
               },
               {
                 label: '上向き鏡・下向き鏡',
-                text: '次の列の上段または下段へ光を曲げます（上下の端では直進）。',
+                text: '次の列の上段または下段へ光を曲げます（上下の端では水平になり直進）。停止後にタップで一時反転できます。',
               },
               {
                 label: 'プリズム',
@@ -2668,7 +2689,7 @@ export const HELP_CONTENT: Record<Language, HelpModalContent> = {
               },
               {
                 label: '集光器（第9夜以降で解禁）',
-                text: '同じ列の上下に隣接する段の入力光を自段に集め（元の段は0）、floor(合計 × 1.5) を直進させます。',
+                text: `同じ列の上下に隣接する段の入力光を自段に集め（元の段は0）、合計を${COLLECTOR_MULTIPLIER}倍（×${COLLECTOR_MULTIPLIER}）にして直進させます。`,
               },
             ],
           },
@@ -2681,7 +2702,7 @@ export const HELP_CONTENT: Record<Language, HelpModalContent> = {
             ],
           },
           {
-            heading: '固定・ずらし・ゾロ目・同時救助',
+            heading: '固定・ずらし・鏡の一時反転・ゾロ目・同時救助',
             items: [
               {
                 label: '固定（固定-1）',
@@ -2690,6 +2711,10 @@ export const HELP_CONTENT: Record<Language, HelpModalContent> = {
               {
                 label: '▲▼ずらし',
                 text: '停止後のリールを±3コマまで動かせます。照射時に正味のずれ合計分のゼンマイを消費します（0へ戻せば消費なし）。',
+              },
+              {
+                label: '鏡の一時反転（1個無料）',
+                text: 'リール停止後から照射前まで、窓内のカモメが付いていない上向き鏡・下向き鏡（固定列を含む）をタップすると、その回の照射のみ曲げ方向を反転できます（再タップで解除・照射後に元へ戻ります）。1個目は無料（ゼンマイ0でも可）、2個目以降は1個につきゼンマイ1（ずらし分と合算して照射時に消費）。ずらしで窓外に出ると解除され、ゾロ目は元の刻印で判定されます。',
               },
               {
                 label: 'ゼンマイの補充',
@@ -2847,7 +2872,7 @@ export const HELP_CONTENT: Record<Language, HelpModalContent> = {
               },
               {
                 label: 'Up / Down Mirror',
-                text: 'Redirects light 1 lane up or down on the next column (straight at top/bottom edge).',
+                text: 'Redirects light 1 lane up or down on the next column (horizontal/straight at top/bottom edge). Can be tapped after spinning to flip temporarily.',
               },
               {
                 label: 'Prism',
@@ -2859,7 +2884,7 @@ export const HELP_CONTENT: Record<Language, HelpModalContent> = {
               },
               {
                 label: 'Collector (Unlocked Night 9+)',
-                text: 'Gathers incoming light from adjacent upper/lower rows in the same column (leaving donors at 0) and outputs floor(sum × 1.5) straight ahead.',
+                text: `Gathers incoming light from adjacent upper/lower rows in the same column (leaving donors at 0) and doubles the total (×${COLLECTOR_MULTIPLIER}) straight ahead.`,
               },
             ],
           },
@@ -2872,7 +2897,7 @@ export const HELP_CONTENT: Record<Language, HelpModalContent> = {
             ],
           },
           {
-            heading: 'Locks, Nudges, Row Matches & Simultaneous Rescue',
+            heading: 'Locks, Nudges, Mirror Flipping, Matches & Rescue',
             items: [
               {
                 label: 'Lock',
@@ -2881,6 +2906,10 @@ export const HELP_CONTENT: Record<Language, HelpModalContent> = {
               {
                 label: '▲/▼ Nudge',
                 text: 'Shifts stopped reels up to ±3 slots, spending Springs equal to the net shift sum on Shine (nudging back toward 0 refunds Springs).',
+              },
+              {
+                label: 'Temporary Mirror Flip (1st Free)',
+                text: 'After reels stop and before Shining, tap any visible Up/Down Mirror without a Seagull (including on locked reels) to flip its direction for that single Shine (tap again to undo; reverts after Shine). The 1st flip is free (even at 0 Springs); each additional flip costs 1 Spring (charged with nudges on Shine). Nudging a flipped mirror out of the 3-row window cancels its flip, and Row Matches keep the original engraving.',
               },
               {
                 label: 'Spring Recovery',

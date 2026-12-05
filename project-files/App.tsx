@@ -49,6 +49,7 @@ import OpticalPartIcon, {
 } from './OpticalPartIcon';
 import {IMAGE_ASSETS_MANIFEST} from './assets';
 import {
+  COLLECTOR_MULTIPLIER,
   PLAYABLE_FINAL_NIGHT,
   getChapterForNight,
   getConfig,
@@ -113,12 +114,12 @@ import {
   applySlotSwap,
   applyTurnEndSpringRecovery,
   calcNightClearCoins,
-  calcNudgeCost,
+  calcPlannedAdjustSpringCost,
   calcRestockCost,
   calcRetryStipend,
   calcSpringMaxUpgradeCost,
   calcWickUpgradeCost,
-  canNudgeCol,
+  canNudgeColWithFlips,
   canSelectShopItem,
   clearAllSeagulls,
   cloneReelSlot,
@@ -151,6 +152,7 @@ import {
   getExposedSlot,
   getKeeperTitleKey,
   getMaxWickForNextNight,
+  getMirrorSlotKey,
   getNewPlacementPrice,
   getOceanLinerTurnsLeft,
   getReelCompositionSummary,
@@ -158,7 +160,10 @@ import {
   getSlotEmberValue,
   getSlotHasSeagull,
   getSlotPartType,
+  getVisibleFlippedSlotIds,
   getVisibleIndices,
+  hasVisibleFlippableMirror,
+  isMirrorPart,
   isValidOpticalPartId,
   markChapterCompleted,
   migrateSavePayload,
@@ -171,6 +176,7 @@ import {
   solveOptics,
   spawnBoatsForTurn,
   spawnSeagullsWithRng,
+  toggleMirrorFlip,
   undoSlotSwap,
   updateRecordsOnClear,
   wrapSlot,
@@ -211,6 +217,7 @@ import {
   formatOceanLinerTurnsLeft,
   formatMatchBadge,
   formatMaxLockTitle,
+  formatMirrorFlipAria,
   formatMusicToggle,
   formatNightStartGuideNotice,
   formatNudgeAria,
@@ -734,6 +741,7 @@ interface PersistedSaveData {
   seenConvoyHint?: boolean;
   seenTwinHint?: boolean;
   seenFogHint?: boolean;
+  seenMirrorFlipHint?: boolean;
   pendingCargoOffer?: OpticalPartId[];
   pendingCargoCount?: number;
   postCargoAction?: PostCargoAction;
@@ -1568,6 +1576,10 @@ export default function App() {
   const [springsMaxUI, setSpringsMaxUI] = useState<number>(DEFAULT_SPRINGS_MAX);
   const [springRecoveryCounterUI, setSpringRecoveryCounterUI] = useState<number>(0);
   const [pendingNudgeCostUI, setPendingNudgeCostUI] = useState(0);
+  const [hasPendingAdjustUI, setHasPendingAdjustUI] = useState(false);
+  const [flippedMirrorSlotIdsUI, setFlippedMirrorSlotIdsUI] = useState<
+    string[]
+  >([]);
   const [remainingBoatsUI, setRemainingBoatsUI] = useState(
     () => getNightCampaignConfig(1).boatSpawns.length,
   );
@@ -1964,6 +1976,8 @@ export default function App() {
     seenConvoyHint: boolean;
     seenTwinHint: boolean;
     seenFogHint: boolean;
+    seenMirrorFlipHint: boolean;
+    flippedMirrorSlotIds: Set<string>;
     workshopShopItems: ShopItem[];
     workshopClearedNight: number;
     workshopRestockCount: number;
@@ -2089,6 +2103,8 @@ export default function App() {
     seenConvoyHint: false,
     seenTwinHint: false,
     seenFogHint: false,
+    seenMirrorFlipHint: false,
+    flippedMirrorSlotIds: new Set<string>(),
     workshopShopItems: [],
     workshopClearedNight: 0,
     workshopRestockCount: 0,
@@ -2446,7 +2462,22 @@ export default function App() {
   const syncUIFromSim = useCallback(() => {
     const s = simRef.current;
     recomputeAllocation();
-    const pendingNudge = calcNudgeCost(s.nudgeOffsets);
+    const adjustCost = calcPlannedAdjustSpringCost(
+      s.reels,
+      s.positions,
+      s.nudgeOffsets,
+      s.flippedMirrorSlotIds,
+    );
+    if (s.turnPhase === 'ADJUSTING') {
+      s.flippedMirrorSlotIds = adjustCost.visibleFlippedSlotIds;
+    } else if (s.flippedMirrorSlotIds.size > 0) {
+      s.flippedMirrorSlotIds = new Set<string>();
+    }
+    const pendingAdjustTotal =
+      s.turnPhase === 'ADJUSTING' ? adjustCost.totalCost : 0;
+    const hasPendingAdjust =
+      s.turnPhase === 'ADJUSTING' &&
+      (adjustCost.nudgeCost > 0 || adjustCost.visibleFlippedCount > 0);
     setTurnPhaseUI(s.turnPhase);
     setTurnNumberUI(toDisplayTurnNumber(s.turnIndex));
     setStarsUI(s.stars);
@@ -2461,7 +2492,13 @@ export default function App() {
     setSpringsUI(s.springs);
     setSpringsMaxUI(s.springsMax);
     setSpringRecoveryCounterUI(s.springRecoveryCounter);
-    setPendingNudgeCostUI(pendingNudge);
+    setPendingNudgeCostUI(pendingAdjustTotal);
+    setHasPendingAdjustUI(hasPendingAdjust);
+    setFlippedMirrorSlotIdsUI(
+      s.turnPhase === 'ADJUSTING'
+        ? Array.from(adjustCost.visibleFlippedSlotIds)
+        : [],
+    );
     const activeAlive = s.activeBoats
       .filter((b) => b.status === 'DRIFTING')
       .reduce((sum, b) => sum + getBoatActualCount(b), 0);
@@ -3198,6 +3235,9 @@ export default function App() {
       s.seenFogHint = Boolean(
         saved.seenFogHint || s.announcedBoatTypes.includes('fog'),
       );
+      s.seenMirrorFlipHint = Boolean(saved.seenMirrorFlipHint);
+      // Temporary mirror flips are never persisted across reloads before Shine
+      s.flippedMirrorSlotIds = new Set<string>();
       s.pendingCargoCount = restoredCargoCount;
       s.pendingCargoOffer = [...restoredCargoOffer];
       s.postCargoAction = restoredPostCargo;
@@ -3494,6 +3534,17 @@ export default function App() {
         restoredPhase === 'WORKSHOP' ? previewPos : s.positions,
         s.wickLevel,
       );
+      if (
+        restoredPhase === 'ADJUSTING' &&
+        !s.seenMirrorFlipHint &&
+        hasVisibleFlippableMirror(s.reels, s.positions)
+      ) {
+        s.seenMirrorFlipHint = true;
+        setNightNoticeUI({
+          getText: (l) => UI_TEXT[l].mirrorFlipFirstHint,
+          tone: 'cyan',
+        });
+      }
 
       levelStartScoreRef.current = saved.levelStartScore ?? saved.score ?? 0;
       prevLevelRef.current = hydratedNightNumber;
@@ -3884,6 +3935,7 @@ export default function App() {
         seenConvoyHint: s.seenConvoyHint,
         seenTwinHint: s.seenTwinHint,
         seenFogHint: s.seenFogHint,
+        seenMirrorFlipHint: s.seenMirrorFlipHint,
         pendingCargoOffer: [...curCargoOffer],
         pendingCargoCount: curCargoCount,
         postCargoAction: curPostCargo,
@@ -4111,6 +4163,7 @@ export default function App() {
       s.committedPostShine = null;
       s.locked = Array<boolean>(numCols).fill(false);
       s.nudgeOffsets = Array<number>(numCols).fill(0);
+      s.flippedMirrorSlotIds = new Set<string>();
       s.stoppedIndices = Array<number>(numCols).fill(0);
       s.positions = Array<number>(numCols).fill(0);
       s.spinVisualOffset = Array<number>(numCols).fill(0);
@@ -4391,6 +4444,8 @@ export default function App() {
           s.seenConvoyHint = false;
           s.seenTwinHint = false;
           s.seenFogHint = false;
+          s.seenMirrorFlipHint = false;
+          s.flippedMirrorSlotIds = new Set<string>();
           s.nightRecords = {};
           setNightRecordsUI({});
           s.workshopMode = 'dawn';
@@ -4866,6 +4921,7 @@ export default function App() {
     s.positions = [...restoredStopIndices];
     s.stoppedIndices = [...restoredStopIndices];
     s.nudgeOffsets = Array<number>(s.reels.length).fill(0);
+    s.flippedMirrorSlotIds = new Set<string>();
     s.locked = Array<boolean>(s.reels.length).fill(false);
     s.particles = [];
     s.beamProgress = 0;
@@ -5002,20 +5058,26 @@ export default function App() {
         return;
       }
       s.selectedReel = col;
-      const nextOffset = s.nudgeOffsets[col] + dir;
-      if (nextOffset < -MAX_NUDGE_OFFSET || nextOffset > MAX_NUDGE_OFFSET) {
-        gameAudio.playErrorBuzz();
-        return;
-      }
+      const nudgeCheck = canNudgeColWithFlips({
+        reels: s.reels,
+        stoppedIndices: s.stoppedIndices,
+        nudgeOffsets: s.nudgeOffsets,
+        flippedSlotIds: s.flippedMirrorSlotIds,
+        col,
+        dir,
+        springs: s.springs,
+      });
 
-      if (!canNudgeCol(s.nudgeOffsets, col, dir, s.springs)) {
+      if (!nudgeCheck.allowed) {
         gameAudio.playErrorBuzz();
-        setNightNoticeUI({
-          getText: (l) => UI_TEXT[l].bannerNoSpringsTitle,
-          getSubtext: (l) => UI_TEXT[l].bannerNoSpringsSub,
-          tone: 'rose',
-        });
-        syncUIFromSim();
+        if (nudgeCheck.reason === 'insufficient_springs') {
+          setNightNoticeUI({
+            getText: (l) => UI_TEXT[l].bannerNoSpringsTitle,
+            getSubtext: (l) => UI_TEXT[l].bannerNoSpringsSub,
+            tone: 'rose',
+          });
+          syncUIFromSim();
+        }
         return;
       }
 
@@ -5025,12 +5087,15 @@ export default function App() {
         s.solution.laneOutputs[1],
         s.solution.laneOutputs[2],
       ];
-      s.nudgeOffsets[col] = nextOffset;
-      s.positions[col] = wrapSlot(
-        s.stoppedIndices[col] + nextOffset,
-        s.reels[col].length,
+      s.nudgeOffsets[col] = nudgeCheck.nextOffset;
+      s.positions[col] = nudgeCheck.nextPositions[col];
+      s.flippedMirrorSlotIds = nudgeCheck.remainingFlippedSlotIds;
+      s.solution = solveOptics(
+        s.reels,
+        s.positions,
+        s.wickLevel,
+        s.flippedMirrorSlotIds,
       );
-      s.solution = solveOptics(s.reels, s.positions, s.wickLevel);
       if (s.inspectedMainCell && s.inspectedMainCell.col === col) {
         s.inspectedMainCell.partId =
           s.solution.visibleParts[s.inspectedMainCell.row][col];
@@ -5038,6 +5103,16 @@ export default function App() {
           s.solution.visibleEmberValues[s.inspectedMainCell.row][col];
         s.inspectedMainCell.hasSeagull =
           s.solution.visibleSeagulls[s.inspectedMainCell.row][col];
+      }
+      if (
+        !s.seenMirrorFlipHint &&
+        hasVisibleFlippableMirror(s.reels, s.positions)
+      ) {
+        s.seenMirrorFlipHint = true;
+        setNightNoticeUI({
+          getText: (l) => UI_TEXT[l].mirrorFlipFirstHint,
+          tone: 'cyan',
+        });
       }
       setSpinDisplayPosUI([...s.positions]);
       setNudgeAnimUI((prev) => {
@@ -5058,6 +5133,66 @@ export default function App() {
     [syncUIFromSim, triggerChangedLaneRimPulses, writeSavePayloadNow],
   );
 
+  const toggleMirrorFlipAtCell = useCallback(
+    (col: number, row: number) => {
+      const s = simRef.current;
+      if (
+        gameStateRef.current.status !== 'PLAYING' ||
+        s.turnPhase !== 'ADJUSTING' ||
+        isGameMenuOpenRef.current ||
+        isHowToPlayOpenRef.current
+      ) {
+        return;
+      }
+      s.selectedReel = col;
+      const res = toggleMirrorFlip({
+        reels: s.reels,
+        positions: s.positions,
+        nudgeOffsets: s.nudgeOffsets,
+        flippedSlotIds: s.flippedMirrorSlotIds,
+        col,
+        row,
+        springs: s.springs,
+      });
+
+      if (!res.accepted) {
+        if (res.reason === 'insufficient_springs') {
+          gameAudio.playErrorBuzz();
+          setNightNoticeUI({
+            getText: (l) => UI_TEXT[l].bannerNoSpringsTitle,
+            getSubtext: (l) => UI_TEXT[l].bannerNoSpringsForFlipSub,
+            tone: 'rose',
+          });
+          syncUIFromSim();
+        }
+        return;
+      }
+
+      setNightNoticeUI(null);
+      s.inspectedMainCell = null;
+      const prevOutputs: [number, number, number] = [
+        s.solution.laneOutputs[0],
+        s.solution.laneOutputs[1],
+        s.solution.laneOutputs[2],
+      ];
+      s.flippedMirrorSlotIds = res.nextFlippedSlotIds;
+      s.solution = solveOptics(
+        s.reels,
+        s.positions,
+        s.wickLevel,
+        s.flippedMirrorSlotIds,
+      );
+      triggerChangedLaneRimPulses(prevOutputs, s.solution.laneOutputs);
+      if (res.isNowFlipped) {
+        gameAudio.playConfirmSelect();
+      } else {
+        gameAudio.playCrispClick();
+      }
+      syncUIFromSim();
+    },
+    [syncUIFromSim, triggerChangedLaneRimPulses],
+  );
+
   const resetAllNudges = useCallback(() => {
     const s = simRef.current;
     if (s.turnPhase !== 'ADJUSTING') return;
@@ -5067,6 +5202,7 @@ export default function App() {
       s.solution.laneOutputs[2],
     ];
     s.nudgeOffsets = Array<number>(s.reels.length).fill(0);
+    s.flippedMirrorSlotIds = new Set<string>();
     s.positions = [...s.stoppedIndices];
     s.solution = solveOptics(s.reels, s.positions, s.wickLevel);
     setSpinDisplayPosUI([...s.positions]);
@@ -5351,8 +5487,19 @@ export default function App() {
     clearLaneRimPulses();
     s.positions = [...s.stoppedIndices];
     s.nudgeOffsets = Array<number>(s.reels.length).fill(0);
+    s.flippedMirrorSlotIds = new Set<string>();
     s.turnPhase = 'ADJUSTING';
     s.solution = solveOptics(s.reels, s.positions, s.wickLevel);
+    if (
+      !s.seenMirrorFlipHint &&
+      hasVisibleFlippableMirror(s.reels, s.positions)
+    ) {
+      s.seenMirrorFlipHint = true;
+      setNightNoticeUI({
+        getText: (l) => UI_TEXT[l].mirrorFlipFirstHint,
+        tone: 'cyan',
+      });
+    }
     setSpinDisplayPosUI([...s.positions]);
     setColSpinningUI(Array<boolean>(s.reels.length).fill(false));
     gameAudio.playCrispClick();
@@ -5406,6 +5553,7 @@ export default function App() {
     }
 
     s.nudgeOffsets = Array<number>(numCols).fill(0);
+    s.flippedMirrorSlotIds = new Set<string>();
     s.turnPhase = 'SPINNING';
     s.spinTimer = 0;
     const totalDur = getConfig('reelSpinDurationSec');
@@ -5463,6 +5611,12 @@ export default function App() {
       };
     });
 
+    const committedFlippedSlotIds = getVisibleFlippedSlotIds(
+      s.reels,
+      s.positions,
+      s.flippedMirrorSlotIds,
+    );
+
     // Step ①: Commit irradiation IMMEDIATELY on Shine press (before ~0.84s beam animation finishes!)
     const shineRes = commitShineIrradiation({
       nightNumber: curNight,
@@ -5473,6 +5627,7 @@ export default function App() {
       springs: s.springs,
       springsMax: s.springsMax,
       nudgeOffsets: s.nudgeOffsets,
+      flippedSlotIds: committedFlippedSlotIds,
       boats: driftingInputs,
       trust: s.trust,
       linerStatus: s.linerStatus,
@@ -5490,6 +5645,9 @@ export default function App() {
       baseRescueScore: getConfig('baseRescueScore'),
       simultaneousBonusScore: getConfig('simultaneousBonusScore'),
     });
+
+    // Clear temporary mirror flips immediately once Shine commits (committed orientation stays frozen in shineAnim.optics during beam animation)
+    s.flippedMirrorSlotIds = new Set<string>();
 
     const zeroOffsets = Array<number>(s.reels.length).fill(0);
     const zeroLocks = Array<boolean>(s.reels.length).fill(false);
@@ -7183,6 +7341,7 @@ export default function App() {
     s.springRecoveryCounter = recovered.springRecoveryCounter;
     s.locked = Array<boolean>(s.reels.length).fill(false);
     s.nudgeOffsets = Array<number>(s.reels.length).fill(0);
+    s.flippedMirrorSlotIds = new Set<string>();
     s.stoppedIndices = [...s.positions];
     s.solution = solveOptics(s.reels, s.positions, s.wickLevel);
     s.turnPhase = 'READY_TO_SPIN';
@@ -7671,6 +7830,7 @@ export default function App() {
       s.springRecoveryCounter = advRes.nextSpringRecoveryCounter;
       s.locked = Array<boolean>(s.reels.length).fill(false);
       s.nudgeOffsets = Array<number>(s.reels.length).fill(0);
+      s.flippedMirrorSlotIds = new Set<string>();
       s.stoppedIndices = [...s.positions];
       s.solution = solveOptics(s.reels, s.positions, s.wickLevel);
       s.turnPhase = 'READY_TO_SPIN';
@@ -8178,8 +8338,19 @@ export default function App() {
       if (allDone) {
         s.positions = [...s.stoppedIndices];
         s.nudgeOffsets = Array<number>(numCols).fill(0);
+        s.flippedMirrorSlotIds = new Set<string>();
         s.turnPhase = 'ADJUSTING';
         s.solution = solveOptics(s.reels, s.positions, s.wickLevel);
+        if (
+          !s.seenMirrorFlipHint &&
+          hasVisibleFlippableMirror(s.reels, s.positions)
+        ) {
+          s.seenMirrorFlipHint = true;
+          setNightNoticeUI({
+            getText: (l) => UI_TEXT[l].mirrorFlipFirstHint,
+            tone: 'cyan',
+          });
+        }
         setSpinDisplayPosUI([...s.positions]);
         setColSpinningUI(Array<boolean>(numCols).fill(false));
         syncUIFromSim();
@@ -9021,6 +9192,8 @@ export default function App() {
 
           // Case 1: Cargo Ship(s) rescued -> open CARGO_CHOICE modal (boats remain at pre-advance grace!)
           if (cp.shine.rescuedCargoCount > 0) {
+            s.flippedMirrorSlotIds = new Set<string>();
+            s.solution = solveOptics(s.reels, s.positions, s.wickLevel);
             s.pendingCargoCount = cp.shine.pendingCargoCount;
             s.pendingCargoOffer = [...cp.shine.cargoChoices];
             s.cargoSeqInAttempt = cp.shine.nextCargoSeqInAttempt;
@@ -9169,6 +9342,7 @@ export default function App() {
           s.springRecoveryCounter = advRes.nextSpringRecoveryCounter;
           s.locked = Array<boolean>(s.reels.length).fill(false);
           s.nudgeOffsets = Array<number>(s.reels.length).fill(0);
+          s.flippedMirrorSlotIds = new Set<string>();
           s.stoppedIndices = [...s.positions];
           s.solution = solveOptics(s.reels, s.positions, s.wickLevel);
           s.turnPhase = 'READY_TO_SPIN';
@@ -12900,18 +13074,29 @@ export default function App() {
       } | null = null;
 
       if (curBoatsCount === 0) {
-        // Evaluate valid 1-slot nudges within +/-3 and available springs
+        // Evaluate valid 1-slot nudges within +/-3 and available springs (accounting for active mirror flips)
+        const stoppedForHint = reelsUI.map((ring, c) =>
+          wrapSlot((positionsUI[c] ?? 0) - (nudgeOffsetsUI[c] ?? 0), ring.length),
+        );
         for (let col = 0; col < reelsUI.length; col++) {
           for (const dirNum of [1, -1] as const) {
-            if (!canNudgeCol(nudgeOffsetsUI, col, dirNum, springsUI)) continue;
-            const nextOffset = (nudgeOffsetsUI[col] ?? 0) + dirNum;
+            const nudgeTry = canNudgeColWithFlips({
+              reels: reelsUI,
+              stoppedIndices: stoppedForHint,
+              nudgeOffsets: nudgeOffsetsUI,
+              flippedSlotIds: flippedMirrorSlotIdsUI,
+              col,
+              dir: dirNum,
+              springs: springsUI,
+            });
+            if (!nudgeTry.allowed) continue;
 
-            const testPos = [...positionsUI];
-            testPos[col] = wrapSlot(
-              s.stoppedIndices[col] + nextOffset,
-              reelsUI[col].length,
+            const testSol = solveOptics(
+              reelsUI,
+              nudgeTry.nextPositions,
+              wickLevelUI,
+              nudgeTry.remainingFlippedSlotIds,
             );
-            const testSol = solveOptics(reelsUI, testPos, wickLevelUI);
             const testAlloc = allocateLightToBoats(
               drifting,
               testSol.laneOutputs,
@@ -12979,6 +13164,10 @@ export default function App() {
     const numCols = reelsUI.length;
     const maxLocks = Math.max(1, numCols - 1);
     const colIndices = Array.from({length: numCols}, (_, i) => i);
+    const stoppedIndicesForUI = reelsUI.map((ring, c) =>
+      wrapSlot((positionsUI[c] ?? 0) - (nudgeOffsetsUI[c] ?? 0), ring.length),
+    );
+    const flippedSlotSetUI = new Set(flippedMirrorSlotIdsUI);
     const isFourCols = numCols >= 4;
     const gridColsClass = isFourCols
       ? 'grid-cols-[8%_19.5%_19.5%_19.5%_19.5%_14%]'
@@ -13015,7 +13204,16 @@ export default function App() {
           {colIndices.map((col) => {
             const offset = nudgeOffsetsUI[col] ?? 0;
             const canUp =
-              isAdjusting && canNudgeCol(nudgeOffsetsUI, col, 1, springsUI);
+              isAdjusting &&
+              canNudgeColWithFlips({
+                reels: reelsUI,
+                stoppedIndices: stoppedIndicesForUI,
+                nudgeOffsets: nudgeOffsetsUI,
+                flippedSlotIds: flippedSlotSetUI,
+                col,
+                dir: 1,
+                springs: springsUI,
+              }).allowed;
             const ring = reelsUI[col];
             const peekTopSlot =
               ring[wrapSlot((spinDisplayPosUI[col] ?? 0) + 3, ring.length)];
@@ -13417,13 +13615,29 @@ export default function App() {
                 {colIndices.map((col) => {
                   const ring = reelsUI[col];
                   const pos = spinDisplayPosUI[col] ?? 0;
-                  const slot = ring[wrapSlot(pos + row, ring.length)];
+                  const actualSlotIdx = wrapSlot(pos + row, ring.length);
+                  const slot = ring[actualSlotIdx];
                   const partId = getSlotPartType(slot);
                   const emberVal = getSlotEmberValue(slot);
                   const hasSeagull = getSlotHasSeagull(slot);
                   const part = OPTICAL_PARTS[partId];
                   const pName = formatPartDisplayName(lang, partId, emberVal);
                   const isGlass = partId === 'glass';
+                  const isMirrorSlot = isMirrorPart(partId);
+                  const isFlippableMirror =
+                    isAdjusting && isMirrorSlot && !hasSeagull;
+                  const slotKey = getMirrorSlotKey(col, actualSlotIdx);
+                  const isMirrorFlipped = isSpinning
+                    ? false
+                    : isIlluminating
+                      ? Boolean(
+                          activeShineOptics.visibleFlippedMirrors?.[row]?.[col],
+                        )
+                      : Boolean(
+                          isMirrorSlot &&
+                            !hasSeagull &&
+                            flippedSlotSetUI.has(slotKey),
+                        );
                   const cellTraceEntry =
                     activeShineOptics.cellTrace?.[col]?.[row];
                   const cellBoostFlash =
@@ -13464,42 +13678,73 @@ export default function App() {
                         disabled={isSpinning}
                         data-testid={`reel-cell-${col}-${row}`}
                         data-has-seagull={hasSeagull ? 'true' : 'false'}
+                        data-mirror-flippable={
+                          isFlippableMirror ? 'true' : undefined
+                        }
+                        data-mirror-flipped={
+                          isMirrorSlot
+                            ? isMirrorFlipped
+                              ? 'true'
+                              : 'false'
+                            : undefined
+                        }
+                        aria-pressed={
+                          isFlippableMirror ? isMirrorFlipped : undefined
+                        }
                         aria-label={
                           hasSeagull
                             ? `${pName} (${lang === 'ja' ? 'カモメ' : 'Seagull'})`
-                            : pName
+                            : isFlippableMirror
+                              ? formatMirrorFlipAria(
+                                  lang,
+                                  partId,
+                                  isMirrorFlipped,
+                                )
+                              : pName
                         }
-                        onClick={() => inspectMainCell(col, row)}
+                        onClick={() =>
+                          isFlippableMirror
+                            ? toggleMirrorFlipAtCell(col, row)
+                            : inspectMainCell(col, row)
+                        }
                         style={{
                           backgroundColor: isGlass
                             ? 'rgba(20, 32, 48, 0.72)'
-                            : part.bgColor,
+                            : isMirrorFlipped
+                              ? '#16343c'
+                              : part.bgColor,
                           borderColor: cellGlowing
                             ? '#fef08a'
-                            : isInspected
+                            : isMirrorFlipped
                               ? '#67e8f9'
-                              : hasSeagull
-                                ? '#38bdf8'
-                                : lockedReelsUI[col]
-                                  ? 'rgba(245, 158, 11, 0.85)'
-                                  : isGlass
-                                    ? 'rgba(100, 130, 165, 0.35)'
-                                    : part.borderColor,
+                              : isInspected
+                                ? '#67e8f9'
+                                : hasSeagull
+                                  ? '#38bdf8'
+                                  : lockedReelsUI[col]
+                                    ? 'rgba(245, 158, 11, 0.85)'
+                                    : isGlass
+                                      ? 'rgba(100, 130, 165, 0.35)'
+                                      : part.borderColor,
                           boxShadow: cellGlowing
                             ? '0 0 14px rgba(254, 240, 138, 0.85), inset 0 0 12px rgba(254, 240, 138, 0.45)'
-                            : isInspected
-                              ? '0 0 0 2px rgba(103, 232, 249, 0.85)'
-                              : hasSeagull
-                                ? 'inset 0 0 12px rgba(56, 189, 248, 0.35)'
-                                : isGlass
-                                  ? 'none'
-                                  : `inset 0 0 10px ${part.glowColor}`,
+                            : isMirrorFlipped
+                              ? '0 0 0 1.5px rgba(253, 224, 71, 0.9), 0 0 12px rgba(103, 232, 249, 0.5), inset 0 0 12px rgba(103, 232, 249, 0.28)'
+                              : isInspected
+                                ? '0 0 0 2px rgba(103, 232, 249, 0.85)'
+                                : hasSeagull
+                                  ? 'inset 0 0 12px rgba(56, 189, 248, 0.35)'
+                                  : isGlass
+                                    ? 'none'
+                                    : `inset 0 0 10px ${part.glowColor}`,
                         }}
                         className={`relative w-full h-full min-h-0 min-w-0 overflow-hidden rounded-xl border-2 flex items-center justify-center ${
                           isFourCols ? 'p-0.5 sm:p-1' : 'p-1 sm:p-1.5'
                         } transition-colors active:scale-[0.96] ${
-                          isColSpinning ? 'opacity-85 blur-[0.4px]' : ''
-                        }`}>
+                          isFlippableMirror
+                            ? 'cursor-pointer hover:brightness-110'
+                            : ''
+                        } ${isColSpinning ? 'opacity-85 blur-[0.4px]' : ''}`}>
                         <div
                           key={nudgeNonceUI[col] ?? 0}
                           className={`relative w-full h-full flex items-center justify-center ${animClass}`}>
@@ -13507,6 +13752,9 @@ export default function App() {
                             partId={partId}
                             emberValue={emberVal}
                             boostFlash={cellBoostFlash}
+                            effectiveRow={row as 0 | 1 | 2}
+                            isFlipped={isMirrorFlipped}
+                            interactiveMirror={isFlippableMirror}
                             lang={lang}
                             className={`w-full h-full max-h-[60px] lg:max-h-[88px] ${
                               hasSeagull ? 'opacity-35' : ''
@@ -13583,7 +13831,16 @@ export default function App() {
           <div />
           {colIndices.map((col) => {
             const canDown =
-              isAdjusting && canNudgeCol(nudgeOffsetsUI, col, -1, springsUI);
+              isAdjusting &&
+              canNudgeColWithFlips({
+                reels: reelsUI,
+                stoppedIndices: stoppedIndicesForUI,
+                nudgeOffsets: nudgeOffsetsUI,
+                flippedSlotIds: flippedSlotSetUI,
+                col,
+                dir: -1,
+                springs: springsUI,
+              }).allowed;
             const isLocked = Boolean(lockedReelsUI[col]);
             const canReserveLock =
               canLockNow &&
@@ -13739,7 +13996,7 @@ export default function App() {
                   ))}
                 </span>
               </span>
-              {turnPhaseUI === 'ADJUSTING' && pendingNudgeCostUI > 0 && (
+              {turnPhaseUI === 'ADJUSTING' && hasPendingAdjustUI && (
                 <button
                   type="button"
                   onClick={resetAllNudges}
@@ -13852,7 +14109,7 @@ export default function App() {
                   ))}
                 </span>
               </span>
-              {turnPhaseUI === 'ADJUSTING' && pendingNudgeCostUI > 0 && (
+              {turnPhaseUI === 'ADJUSTING' && hasPendingAdjustUI && (
                 <button
                   type="button"
                   onClick={resetAllNudges}
@@ -14129,6 +14386,7 @@ export default function App() {
       {assetsReady && (
         <div
           ref={nightBoardRef}
+          data-collector-multiplier={COLLECTOR_MULTIPLIER}
           className="flex-1 w-full min-h-0 relative flex flex-col bg-[#08101c]">
           {/* Stage 2 Perimeter Brass Conduits linking Output Windows Ⅰ/Ⅱ/Ⅲ to Lighthouse Lenses Ⅰ/Ⅱ/Ⅲ (zero overlap, portrait & landscape, 3 & 4 reels) */}
           {turnPhaseUI !== 'WORKSHOP' && (
