@@ -6,6 +6,7 @@ import {
   estimateTagTextWidth,
   type ComputeLaneBoatTagLayoutsOptions,
   type ComputeLaneBoatTagLayoutsResult,
+  type LaneAllocationStep,
   type LaneBoatTagInput,
   type LaneBoatTagLayout,
   type LaneTagSlotBinding,
@@ -20,6 +21,7 @@ export {
   estimateTagTextWidth,
   type ComputeLaneBoatTagLayoutsOptions,
   type ComputeLaneBoatTagLayoutsResult,
+  type LaneAllocationStep,
   type LaneBoatTagInput,
   type LaneBoatTagLayout,
   type LaneTagSlotBinding,
@@ -873,6 +875,7 @@ export interface OutputWindowSvgProps {
   compact?: boolean;
   shortLandscape?: boolean;
   lang?: Language;
+  onClick?: () => void;
 }
 
 /**
@@ -892,6 +895,7 @@ export const OutputWindowSvg: React.FC<OutputWindowSvgProps> = ({
   compact = false,
   shortLandscape = false,
   lang = 'en' as Language,
+  onClick,
 }) => {
   const symbol = LANE_SYMBOLS[laneIndex];
   const displayValue = isSpinning ? '?' : power;
@@ -921,7 +925,19 @@ export const OutputWindowSvg: React.FC<OutputWindowSvgProps> = ({
 
   return (
     <div
-      role="status"
+      role={onClick ? 'button' : 'status'}
+      tabIndex={onClick ? 0 : undefined}
+      onClick={onClick}
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onClick();
+              }
+            }
+          : undefined
+      }
       data-testid={`output-window-${laneIndex}`}
       data-lane-symbol={symbol}
       data-rim-pulsing={isPulsingNow ? 'true' : 'false'}
@@ -929,7 +945,7 @@ export const OutputWindowSvg: React.FC<OutputWindowSvgProps> = ({
       data-pulse-nonce={pulseNonce}
       aria-label={formatOutputWindowAria(lang, symbol, displayValue)}
       style={dynamicShineStyle}
-      className={`relative w-full ${
+      className={`relative w-full ${onClick ? 'cursor-pointer active:scale-95' : ''} ${
         compact ? 'max-w-[52px]' : 'max-w-[54px]'
       } ${
         shortLandscape ? 'h-[42px] sm:h-[48px]' : 'h-[46px] sm:h-[52px]'

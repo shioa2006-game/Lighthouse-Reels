@@ -7,6 +7,7 @@ import {
   Flame,
   Heart,
   HelpCircle,
+  Info,
   Lock,
   Package,
   Play,
@@ -72,6 +73,7 @@ import {
   LegacyPostCargoPhase,
   LightAllocationResult,
   LinerStatus,
+  SkyTagRect,
   MAX_EMBER_VALUE,
   MAX_NUDGE_OFFSET,
   MAX_SPRINGS_MAX,
@@ -187,18 +189,21 @@ import {
   formatCargoQueueLabel,
   formatChapterClearBadge,
   formatCoinsBalance,
+  formatCompactPartLine,
   formatConvoyTagLines,
   formatDefeatReason,
   formatDynamicAdjustHint,
   formatFailureStipend,
+  formatFullPartDetails,
+  formatLaneAllocationOrderLine,
   formatLockAria,
   formatLockButtonLabel,
   formatOceanLinerTurnsLeft,
   formatMatchBadge,
   formatMaxLockTitle,
   formatMusicToggle,
+  formatNightStartGuideNotice,
   formatNudgeAria,
-  formatPartDescription,
   formatPartDisplayName,
   formatPlacementBlockedFeedback,
   formatRecoveryLabel,
@@ -223,7 +228,7 @@ import {
   formatVoyageRetriesCount,
   formatWorkshopConfirmReplaceShort,
   formatWorkshopConfirmUpgradeShort,
-  formatWorkshopEntryRescueToast,
+  formatWorkshopIdleLastNightLine,
   formatWorkshopNextNight,
   formatWorkshopReelHeader,
   formatWorkshopSelectedShort,
@@ -1267,6 +1272,19 @@ export default function App() {
       .animate-ws-sweep-down {
         animation: moonlitWorkshopSweepDown 0.32s ease-out 1 forwards;
       }
+      @keyframes moonlitPendingBorder {
+        0%, 100% {
+          border-color: #fde047;
+          box-shadow: 0 0 0 2px rgba(253, 224, 71, 0.55), 0 0 12px rgba(251, 191, 36, 0.65);
+        }
+        50% {
+          border-color: #7dd3fc;
+          box-shadow: 0 0 0 2px rgba(125, 211, 252, 0.55), 0 0 10px rgba(56, 189, 248, 0.55);
+        }
+      }
+      .animate-pending-slot {
+        animation: moonlitPendingBorder 1.15s ease-in-out infinite;
+      }
     `;
     document.head.appendChild(styleEl);
   }, []);
@@ -1542,6 +1560,14 @@ export default function App() {
   const [solutionUI, setSolutionUI] = useState<OpticsSolution>(() =>
     solveOptics(INITIAL_REELS, [0, 0, 0], DEFAULT_WICK_LEVEL),
   );
+  const [allocationUI, setAllocationUI] = useState<LightAllocationResult>(() =>
+    allocateLightToBoats([], [0, 0, 0]),
+  );
+  const [nightNoticeUI, setNightNoticeUI] = useState<{
+    getText: (l: Language) => string;
+    getSubtext?: (l: Language) => string;
+    tone?: 'gold' | 'cyan' | 'rose';
+  } | null>(null);
   const [emberGrowthEventsUI, setEmberGrowthEventsUI] = useState<
     Array<{col: number; row: number; from: number; to: number; stamp: number}>
   >([]);
@@ -1556,14 +1582,15 @@ export default function App() {
     emberValue: number;
     hasSeagull: boolean;
   } | null>(null);
-  const [convoyIntroBannerUI, setConvoyIntroBannerUI] = useState(false);
-  const [twinIntroBannerUI, setTwinIntroBannerUI] = useState(false);
-  const [fogIntroBannerUI, setFogIntroBannerUI] = useState(false);
+  const [inspectedLaneUI, setInspectedLaneUI] = useState<LaneIndex | null>(
+    null,
+  );
 
   const [inspectedBoatInfoUI, setInspectedBoatInfoUI] = useState<{
     uid: string;
     id: string;
     kind: BoatKind;
+    lane: LaneIndex;
     fallbackName: string;
     remaining: number;
     deliveredLight: number;
@@ -1643,6 +1670,17 @@ export default function App() {
     col: number;
     slot: number;
   } | null>(null);
+  const [pendingSailConfirmOpenUI, setPendingSailConfirmOpenUI] =
+    useState(false);
+  const pendingSailConfirmOpenRef = useRef(pendingSailConfirmOpenUI);
+  pendingSailConfirmOpenRef.current = pendingSailConfirmOpenUI;
+  const [expandedPartDetailUI, setExpandedPartDetailUI] = useState<{
+    partId: OpticalPartId;
+    emberValue: number;
+  } | null>(null);
+  const expandedPartDetailRef = useRef(expandedPartDetailUI);
+  expandedPartDetailRef.current = expandedPartDetailUI;
+  const workshopCommitGuardRef = useRef<string | null>(null);
   const [pendingCargoOfferUI, setPendingCargoOfferUI] = useState<
     OpticalPartId[]
   >([]);
@@ -1679,7 +1717,6 @@ export default function App() {
   const [totalRetryCountUI, setTotalRetryCountUI] = useState(0);
   const [workshopModeUI, setWorkshopModeUI] = useState<WorkshopMode>('dawn');
   const [workshopTargetNightUI, setWorkshopTargetNightUI] = useState(1);
-  const [workshopToastVisible, setWorkshopToastVisible] = useState(false);
   const [failInfoUI, setFailInfoUI] = useState<{
     night: number;
     wreckedIds: string[];
@@ -1894,6 +1931,7 @@ export default function App() {
       hasSeagull: boolean;
     } | null;
     inspectedBoatUid: string | null;
+    inspectedLane: LaneIndex | null;
   }>({
     gameMode: 'normal',
     runSeed: simInitialSeedRef.current,
@@ -2011,6 +2049,7 @@ export default function App() {
     hitRegions: [],
     inspectedMainCell: null,
     inspectedBoatUid: null,
+    inspectedLane: null,
   });
 
   // Dynamically size Sea <canvas> and synchronize reel row Y-centers with lighthouse emitters/sea lanes
@@ -2112,14 +2151,11 @@ export default function App() {
   }, [
     assetsReady,
     gameState.status,
-    turnPhaseUI,
+    turnPhaseUI === 'WORKSHOP',
     isPortrait,
     isShortLandscape,
     reelsUI.length,
     viewportSize,
-    pendingNudgeCostUI,
-    inspectedMainCellUI,
-    inspectedBoatInfoUI,
   ]);
 
   // Reposition boats cleanly when Sea container resizes/rotates
@@ -2137,23 +2173,6 @@ export default function App() {
       }
     }
   }, [seaLayout]);
-
-  // Brief auto-dismissing entry rescue summary toast in Dawn Workshop
-  useEffect(() => {
-    if (
-      gameState.status === 'PLAYING' &&
-      turnPhaseUI === 'WORKSHOP' &&
-      workshopModeUI !== 'retry' &&
-      lastNightSummaryUI !== null
-    ) {
-      setWorkshopToastVisible(true);
-      const timer = window.setTimeout(() => {
-        setWorkshopToastVisible(false);
-      }, 3500);
-      return () => window.clearTimeout(timer);
-    }
-    setWorkshopToastVisible(false);
-  }, [gameState.status, turnPhaseUI, workshopModeUI, lastNightSummaryUI]);
 
   const recomputeAllocation = useCallback(() => {
     const s = simRef.current;
@@ -2193,6 +2212,8 @@ export default function App() {
     setLockedReelsUI([...s.locked]);
     setPositionsUI([...s.positions]);
     setSolutionUI(s.solution);
+    setAllocationUI(s.allocation);
+    setInspectedLaneUI(s.inspectedLane);
     setShineElapsedMsUI(
       s.turnPhase === 'ILLUMINATING' && s.shineAnim
         ? Math.round(s.shineAnim.elapsedMs)
@@ -2237,6 +2258,7 @@ export default function App() {
           uid: b.uid,
           id: b.id,
           kind: b.kind,
+          lane: b.lane,
           fallbackName: b.name,
           remaining,
           deliveredLight: b.deliveredLight,
@@ -3840,12 +3862,10 @@ export default function App() {
       s.shakeTimer = 0;
       s.inspectedMainCell = null;
       s.inspectedBoatUid = null;
+      s.inspectedLane = null;
       s.nextSpawnOrder = 1;
       s.seagullSpawnedTurns = [];
       s.announcedBoatTypes = [];
-      setConvoyIntroBannerUI(false);
-      setTwinIntroBannerUI(false);
-      setFogIntroBannerUI(false);
       s.reels = clearAllSeagulls(s.reels);
       tagSlotBindingsRef.current.clear();
 
@@ -3896,30 +3916,31 @@ export default function App() {
       );
 
       let firstNewKind: BoatKind | null = null;
-      let showedFogIntroNow = false;
+      let introHintKind: 'convoy' | 'twin' | 'fog' | null = null;
       for (const b of s.activeBoats) {
         if (b.kind === 'convoy' && !s.seenConvoyHint) {
           s.seenConvoyHint = true;
           if (!s.announcedBoatTypes.includes('convoy')) {
             s.announcedBoatTypes.push('convoy');
           }
-          if (!openWorkshopFirst) {
-            setConvoyIntroBannerUI(true);
+          if (!openWorkshopFirst && !introHintKind) {
+            introHintKind = 'convoy';
           }
         } else if (b.kind === 'twin' && !s.seenTwinHint) {
           s.seenTwinHint = true;
           if (!s.announcedBoatTypes.includes('twin')) {
             s.announcedBoatTypes.push('twin');
           }
-          setTwinIntroBannerUI(true);
+          if (!openWorkshopFirst && !introHintKind) {
+            introHintKind = 'twin';
+          }
         } else if (b.kind === 'fog' && !s.seenFogHint) {
           s.seenFogHint = true;
           if (!s.announcedBoatTypes.includes('fog')) {
             s.announcedBoatTypes.push('fog');
           }
-          if (!openWorkshopFirst) {
-            setFogIntroBannerUI(true);
-            showedFogIntroNow = true;
+          if (!openWorkshopFirst && !introHintKind) {
+            introHintKind = 'fog';
           }
         } else if (
           (b.kind === 'fast' || b.kind === 'liner') &&
@@ -3935,34 +3956,42 @@ export default function App() {
         : spawnSeagullsForTurn(clampedNight, turn0Index);
 
       const activeMode = s.gameMode;
-      s.banner = openWorkshopFirst
-        ? null
-        : gullSpawnedCount > 0
-          ? {
-              getText: (l) => getSeagullArrivedText(l, gullSpawnedCount),
-              getSubtext: (l) =>
-                firstNewKind
-                  ? getBoatRuleSummary(l, firstNewKind, activeMode, clampedNight)
-                  : getSeagullRuleText(l),
-              life: 4.2,
-              maxLife: 4.2,
-              color: '#67e8f9',
-            }
-          : showedFogIntroNow
-            ? null
-            : {
-                getText: (l) =>
-                  activeMode === 'rough'
-                    ? `${getNightTranslation(l, clampedNight).header} [${UI_TEXT[l].roughSeasBadge}]`
-                    : getNightTranslation(l, clampedNight).header,
-                getSubtext: (l) =>
-                  firstNewKind
-                    ? getBoatRuleSummary(l, firstNewKind, activeMode, clampedNight)
-                    : getNightSubtitle(l, clampedNight, activeMode),
-                life: clampedNight === 1 || firstNewKind ? 4.2 : 3.4,
-                maxLife: clampedNight === 1 || firstNewKind ? 4.2 : 3.4,
-                color: '#f4c563',
-              };
+      s.banner = null;
+      if (openWorkshopFirst) {
+        setNightNoticeUI(null);
+      } else if (gullSpawnedCount > 0) {
+        setNightNoticeUI({
+          getText: (l) => getSeagullArrivedText(l, gullSpawnedCount),
+          getSubtext: (l) =>
+            firstNewKind
+              ? getBoatRuleSummary(l, firstNewKind, activeMode, clampedNight)
+              : getSeagullRuleText(l),
+          tone: 'cyan',
+        });
+      } else if (introHintKind) {
+        const hintKind = introHintKind;
+        setNightNoticeUI({
+          getText: (l) =>
+            formatNightStartGuideNotice(l, clampedNight, activeMode, false),
+          getSubtext: (l) =>
+            hintKind === 'convoy'
+              ? UI_TEXT[l].convoyIntroBanner
+              : hintKind === 'twin'
+                ? UI_TEXT[l].twinIntroBanner
+                : UI_TEXT[l].fogIntroBanner,
+          tone: hintKind === 'fog' ? 'cyan' : 'gold',
+        });
+      } else {
+        setNightNoticeUI({
+          getText: (l) =>
+            formatNightStartGuideNotice(l, clampedNight, activeMode, false),
+          getSubtext: (l) =>
+            firstNewKind
+              ? getBoatRuleSummary(l, firstNewKind, activeMode, clampedNight)
+              : getNightSubtitle(l, clampedNight, activeMode),
+          tone: 'gold',
+        });
+      }
 
       s.solution = solveOptics(s.reels, s.positions, s.wickLevel);
       s.allocation = allocateLightToBoats(
@@ -3991,6 +4020,8 @@ export default function App() {
         setSelectedPartPick(null);
         setSelectedShopItemIdUI(null);
         setPendingShopReplaceUI(null);
+        setPendingSailConfirmOpenUI(false);
+        setExpandedPartDetailUI(null);
         setActiveWorkshopToolUI('none');
         setWorkshopFeedbackUI(null);
         setWorkshopTabUI('parts');
@@ -4094,9 +4125,6 @@ export default function App() {
           s.seenConvoyHint = false;
           s.seenTwinHint = false;
           s.seenFogHint = false;
-          setConvoyIntroBannerUI(false);
-          setTwinIntroBannerUI(false);
-          setFogIntroBannerUI(false);
           s.nightRecords = {};
           setNightRecordsUI({});
           s.workshopMode = 'dawn';
@@ -4584,12 +4612,11 @@ export default function App() {
     s.harborResonances = [];
     s.surplusPops = [];
     s.banner = null;
-    setConvoyIntroBannerUI(false);
-    setTwinIntroBannerUI(false);
-    setFogIntroBannerUI(false);
     s.shakeTimer = 0;
     s.inspectedMainCell = null;
     s.inspectedBoatUid = null;
+    s.inspectedLane = null;
+    setNightNoticeUI(null);
     tagSlotBindingsRef.current.clear();
     s.solution = solveOptics(s.reels, restoredStopIndices, s.wickLevel);
     s.allocation = allocateLightToBoats([], s.solution.laneOutputs);
@@ -4625,6 +4652,8 @@ export default function App() {
     setSelectedPartPick(null);
     setSelectedShopItemIdUI(null);
     setPendingShopReplaceUI(null);
+    setPendingSailConfirmOpenUI(false);
+    setExpandedPartDetailUI(null);
     setActiveWorkshopToolUI('none');
     setWorkshopFeedbackUI(null);
     setUndoStackUI([]);
@@ -4715,17 +4744,16 @@ export default function App() {
 
       if (!canNudgeCol(s.nudgeOffsets, col, dir, s.springs)) {
         gameAudio.playErrorBuzz();
-        s.banner = {
+        setNightNoticeUI({
           getText: (l) => UI_TEXT[l].bannerNoSpringsTitle,
           getSubtext: (l) => UI_TEXT[l].bannerNoSpringsSub,
-          life: 2.2,
-          maxLife: 2.2,
-          color: '#ff6b5a',
-        };
+          tone: 'rose',
+        });
         syncUIFromSim();
         return;
       }
 
+      setNightNoticeUI(null);
       const prevOutputs: [number, number, number] = [
         s.solution.laneOutputs[0],
         s.solution.laneOutputs[1],
@@ -4802,6 +4830,7 @@ export default function App() {
       }
       s.selectedReel = col;
       s.inspectedBoatUid = null;
+      s.inspectedLane = null;
       const slot = getExposedSlot(s.reels[col], s.positions[col], row);
       const partId = getSlotPartType(slot);
       const emberValue = getSlotEmberValue(slot);
@@ -4822,7 +4851,7 @@ export default function App() {
   );
 
   const inspectBoat = useCallback(
-    (uid: string) => {
+    (uid: string, preferredLane?: LaneIndex) => {
       const s = simRef.current;
       if (
         gameStateRef.current.status !== 'PLAYING' ||
@@ -4834,7 +4863,49 @@ export default function App() {
         return;
       }
       s.inspectedMainCell = null;
-      s.inspectedBoatUid = s.inspectedBoatUid === uid ? null : uid;
+      if (
+        s.inspectedBoatUid === uid &&
+        (preferredLane === undefined || s.inspectedLane === preferredLane)
+      ) {
+        s.inspectedBoatUid = null;
+        s.inspectedLane = null;
+      } else {
+        s.inspectedBoatUid = uid;
+        const tappedBoat = s.activeBoats.find((b) => b.uid === uid);
+        if (preferredLane !== undefined) {
+          s.inspectedLane = preferredLane;
+        } else if (tappedBoat?.kind === 'liner') {
+          const contested = ([0, 1, 2] as const).find(
+            (l) => (s.allocation.laneOrder[l]?.length ?? 0) >= 2,
+          );
+          s.inspectedLane = contested ?? 1;
+        } else if (tappedBoat) {
+          s.inspectedLane = tappedBoat.lane;
+        } else {
+          s.inspectedLane = null;
+        }
+      }
+      gameAudio.playCrispClick();
+      syncUIFromSim();
+    },
+    [syncUIFromSim],
+  );
+
+  const inspectLane = useCallback(
+    (lane: LaneIndex) => {
+      const s = simRef.current;
+      if (
+        gameStateRef.current.status !== 'PLAYING' ||
+        s.turnPhase === 'WORKSHOP' ||
+        s.turnPhase === 'SPINNING' ||
+        isGameMenuOpenRef.current ||
+        isHowToPlayOpenRef.current
+      ) {
+        return;
+      }
+      s.inspectedMainCell = null;
+      s.inspectedBoatUid = null;
+      s.inspectedLane = s.inspectedLane === lane ? null : lane;
       gameAudio.playCrispClick();
       syncUIFromSim();
     },
@@ -4845,6 +4916,7 @@ export default function App() {
     const s = simRef.current;
     s.inspectedMainCell = null;
     s.inspectedBoatUid = null;
+    s.inspectedLane = null;
     gameAudio.playCrispClick();
     syncUIFromSim();
   }, [syncUIFromSim]);
@@ -4862,12 +4934,10 @@ export default function App() {
       s.selectedReel = col;
       if (s.turnPhase !== 'READY_TO_SPIN') {
         gameAudio.playHoverMicroTone();
-        s.banner = {
+        setNightNoticeUI({
           getText: (l) => UI_TEXT[l].bannerLockPhaseTitle,
-          life: 1.8,
-          maxLife: 1.8,
-          color: '#93c5fd',
-        };
+          tone: 'cyan',
+        });
         syncUIFromSim();
         return;
       }
@@ -4876,25 +4946,21 @@ export default function App() {
         const maxLocks = Math.max(1, s.reels.length - 1);
         if (lockCount >= maxLocks) {
           gameAudio.playErrorBuzz();
-          s.banner = {
+          setNightNoticeUI({
             getText: (l) => formatMaxLockTitle(l, maxLocks),
             getSubtext: (l) => UI_TEXT[l].bannerMaxLockSub,
-            life: 2.0,
-            maxLife: 2.0,
-            color: '#ff6b5a',
-          };
+            tone: 'rose',
+          });
           syncUIFromSim();
           return;
         }
         if (lockCount + 1 > s.springs) {
           gameAudio.playErrorBuzz();
-          s.banner = {
+          setNightNoticeUI({
             getText: (l) => UI_TEXT[l].bannerNoSpringsForLockTitle,
             getSubtext: (l) => UI_TEXT[l].bannerNoSpringsForLockSub,
-            life: 2.0,
-            maxLife: 2.0,
-            color: '#ff6b5a',
-          };
+            tone: 'rose',
+          });
           syncUIFromSim();
           return;
         }
@@ -4941,6 +5007,8 @@ export default function App() {
     clearLaneRimPulses();
     setEmberGrowthEventsUI([]);
     setFourthReelNoticeUI(false);
+    setNightNoticeUI(null);
+    s.banner = null;
 
     const numCols = s.reels.length;
     const lockCount = s.locked.filter(Boolean).length;
@@ -4976,6 +5044,7 @@ export default function App() {
     );
     s.inspectedMainCell = null;
     s.inspectedBoatUid = null;
+    s.inspectedLane = null;
     setColSpinningUI(s.locked.map((isLocked) => !isLocked));
     gameAudio.playConfirmSelect();
     syncUIFromSim();
@@ -5627,6 +5696,8 @@ export default function App() {
     s.postIlluminateDelay = 0.78;
     s.inspectedMainCell = null;
     s.inspectedBoatUid = null;
+    s.inspectedLane = null;
+    setNightNoticeUI(null);
     gameAudio.playConfirmSelect();
     syncUIFromSim();
   }, [clearLaneRimPulses, syncUIFromSim, writeSavePayloadNow]);
@@ -5815,7 +5886,11 @@ export default function App() {
         (it) => it.id === selectedShopItemIdUI,
       );
       const shopItem = shopIdx >= 0 ? s.workshopShopItems[shopIdx] : undefined;
-      if (!shopItem || shopItem.sold) {
+      if (
+        !shopItem ||
+        shopItem.sold ||
+        workshopCommitGuardRef.current === shopItem.id
+      ) {
         setSelectedShopItemIdUI(null);
         setPendingShopReplaceUI(null);
         gameAudio.playErrorBuzz();
@@ -5864,7 +5939,8 @@ export default function App() {
         return;
       }
 
-      // Install immediately (glass) or on 2nd tap (upgrade / replace): deduct actualPrice ONCE & mark item sold
+      // Atomic commit guard: prevents rapid double-taps from ever charging coins twice
+      workshopCommitGuardRef.current = shopItem.id;
       const applied = applyPartPlacement({
         source: 'workshop',
         partType: shopItem.partType,
@@ -5874,6 +5950,7 @@ export default function App() {
         coins: s.coins,
       });
       if (!applied.applied) {
+        workshopCommitGuardRef.current = null;
         setPendingShopReplaceUI(null);
         gameAudio.playErrorBuzz();
         return;
@@ -5885,6 +5962,7 @@ export default function App() {
       );
       s.reels = applied.reels;
       s.solution = solveOptics(s.reels, workshopPreviewPos, s.wickLevel);
+      workshopCommitGuardRef.current = null;
 
       const placedSlot = s.reels[col][slot];
       setCoinsUI(s.coins);
@@ -5892,6 +5970,7 @@ export default function App() {
       setReelsUI(cloneReels(s.reels));
       setSelectedShopItemIdUI(null);
       setPendingShopReplaceUI(null);
+      setPendingSailConfirmOpenUI(false);
       setSelectedPartPick(null);
       setWorkshopFeedbackUI(null);
       setUndoStackUI([]);
@@ -6119,9 +6198,11 @@ export default function App() {
   const handleWorkshopCancelShopSelection = () => {
     setSelectedShopItemIdUI(null);
     setPendingShopReplaceUI(null);
+    setPendingSailConfirmOpenUI(false);
     setSelectedPartPick(null);
     setActiveWorkshopToolUI('none');
     setWorkshopFeedbackUI(null);
+    setInspectedPartUI(null);
     gameAudio.playCrispClick();
   };
 
@@ -6583,9 +6664,6 @@ export default function App() {
       s.pendingSpawns = s.pendingSpawns.filter((sp) => sp.kind !== 'liner');
     }
 
-    setConvoyIntroBannerUI(false);
-    setTwinIntroBannerUI(false);
-    setFogIntroBannerUI(false);
     let newlyAnnouncedKind: BoatKind | null = null;
     for (const sp of dueSpawns) {
       if (sp.kind === 'convoy' && !s.seenConvoyHint) {
@@ -6593,19 +6671,19 @@ export default function App() {
         if (!s.announcedBoatTypes.includes('convoy')) {
           s.announcedBoatTypes.push('convoy');
         }
-        setConvoyIntroBannerUI(true);
+        if (!newlyAnnouncedKind) newlyAnnouncedKind = 'convoy';
       } else if (sp.kind === 'twin' && !s.seenTwinHint) {
         s.seenTwinHint = true;
         if (!s.announcedBoatTypes.includes('twin')) {
           s.announcedBoatTypes.push('twin');
         }
-        setTwinIntroBannerUI(true);
+        if (!newlyAnnouncedKind) newlyAnnouncedKind = 'twin';
       } else if (sp.kind === 'fog' && !s.seenFogHint) {
         s.seenFogHint = true;
         if (!s.announcedBoatTypes.includes('fog')) {
           s.announcedBoatTypes.push('fog');
         }
-        setFogIntroBannerUI(true);
+        if (!newlyAnnouncedKind) newlyAnnouncedKind = 'fog';
       } else if (
         (sp.kind === 'fast' || sp.kind === 'liner') &&
         !s.announcedBoatTypes.includes(sp.kind)
@@ -6620,31 +6698,25 @@ export default function App() {
     if (seagullSpawnedCount > 0 && newlyAnnouncedKind) {
       const annKind = newlyAnnouncedKind;
       const gCount = seagullSpawnedCount;
-      s.banner = {
+      setNightNoticeUI({
         getText: (l) => getSeagullArrivedText(l, gCount),
         getSubtext: (l) => getBoatRuleSummary(l, annKind),
-        life: 4.0,
-        maxLife: 4.0,
-        color: '#67e8f9',
-      };
+        tone: 'cyan',
+      });
     } else if (seagullSpawnedCount > 0) {
       const gCount = seagullSpawnedCount;
-      s.banner = {
+      setNightNoticeUI({
         getText: (l) => getSeagullArrivedText(l, gCount),
         getSubtext: (l) => getSeagullRuleText(l),
-        life: 3.8,
-        maxLife: 3.8,
-        color: '#67e8f9',
-      };
+        tone: 'cyan',
+      });
     } else if (newlyAnnouncedKind) {
       const annKind = newlyAnnouncedKind;
       const activeMode = s.gameMode;
-      s.banner = {
+      setNightNoticeUI({
         getText: (l) => getBoatRuleSummary(l, annKind, activeMode, curNight),
-        life: 3.6,
-        maxLife: 3.6,
-        color: '#fde047',
-      };
+        tone: 'gold',
+      });
     }
 
     clearLaneRimPulses();
@@ -7070,9 +7142,7 @@ export default function App() {
           nextActiveBoats.push(existing);
         }
       }
-      setConvoyIntroBannerUI(false);
-      setTwinIntroBannerUI(false);
-      setFogIntroBannerUI(false);
+      let cargoPostNewKind: BoatKind | null = null;
       for (let i = 0; i < advRes.dueSpawnsResolved.length; i++) {
         const sp = advRes.dueSpawnsResolved[i];
         const uid = `n${curNight}_t${advRes.nextTurnIndex}_${s.nextSpawnOrder}_${i}`;
@@ -7082,20 +7152,35 @@ export default function App() {
           if (!s.announcedBoatTypes.includes('convoy')) {
             s.announcedBoatTypes.push('convoy');
           }
-          setConvoyIntroBannerUI(true);
+          if (!cargoPostNewKind) cargoPostNewKind = 'convoy';
         } else if (sp.kind === 'twin' && !s.seenTwinHint) {
           s.seenTwinHint = true;
           if (!s.announcedBoatTypes.includes('twin')) {
             s.announcedBoatTypes.push('twin');
           }
-          setTwinIntroBannerUI(true);
+          if (!cargoPostNewKind) cargoPostNewKind = 'twin';
         } else if (sp.kind === 'fog' && !s.seenFogHint) {
           s.seenFogHint = true;
           if (!s.announcedBoatTypes.includes('fog')) {
             s.announcedBoatTypes.push('fog');
           }
-          setFogIntroBannerUI(true);
+          if (!cargoPostNewKind) cargoPostNewKind = 'fog';
+        } else if (
+          (sp.kind === 'fast' || sp.kind === 'liner') &&
+          !s.announcedBoatTypes.includes(sp.kind)
+        ) {
+          s.announcedBoatTypes.push(sp.kind);
+          if (!cargoPostNewKind) cargoPostNewKind = sp.kind;
         }
+      }
+      if (cargoPostNewKind && advRes.seagullSpawnedCount === 0) {
+        const annKind = cargoPostNewKind;
+        const activeMode = s.gameMode;
+        setNightNoticeUI({
+          getText: (l) =>
+            getBoatRuleSummary(l, annKind, activeMode, curNight),
+          tone: annKind === 'fog' ? 'cyan' : 'gold',
+        });
       }
 
       s.activeBoats = nextActiveBoats;
@@ -7122,13 +7207,11 @@ export default function App() {
       if (advRes.seagullSpawnedCount > 0) {
         gameAudio.playErrorBuzz();
         const gCount = advRes.seagullSpawnedCount;
-        s.banner = {
+        setNightNoticeUI({
           getText: (l) => getSeagullArrivedText(l, gCount),
           getSubtext: (l) => getSeagullRuleText(l),
-          life: 3.8,
-          maxLife: 3.8,
-          color: '#67e8f9',
-        };
+          tone: 'cyan',
+        });
       } else if (advRes.wreckedBoats.length > 0) {
         s.shakeTimer = 0.28;
         s.shakeIntensity = 4;
@@ -7352,13 +7435,13 @@ export default function App() {
     s.solution = solveOptics(s.reels, s.positions, s.wickLevel);
 
     if (addedFourthReel) {
-      s.banner = {
-        getText: (l) => UI_TEXT[l].fourthReelAddedNotice,
-        getSubtext: (l) => getNightTranslation(l, nightNum).header,
-        life: 4.5,
-        maxLife: 4.5,
-        color: '#fef08a',
-      };
+      const launchMode = s.gameMode;
+      setNightNoticeUI({
+        getText: (l) =>
+          formatNightStartGuideNotice(l, nightNum, launchMode, true),
+        getSubtext: (l) => getNightSubtitle(l, nightNum, launchMode),
+        tone: 'gold',
+      });
     }
 
     setFourthReelNoticeUI(addedFourthReel);
@@ -7374,11 +7457,22 @@ export default function App() {
     setSelectedPartPick(null);
     setSelectedShopItemIdUI(null);
     setPendingShopReplaceUI(null);
+    setPendingSailConfirmOpenUI(false);
+    setExpandedPartDetailUI(null);
     setActiveWorkshopToolUI('none');
     setWorkshopFeedbackUI(null);
     gameAudio.playConfirmSelect();
     syncUIFromSim();
     writeSavePayloadNow();
+  };
+
+  const handleWorkshopRequestDeparture = () => {
+    if (pendingShopReplaceUI !== null && selectedShopItemIdUI !== null) {
+      gameAudio.playCrispClick();
+      setPendingSailConfirmOpenUI(true);
+      return;
+    }
+    handleWorkshopLaunchNextNight();
   };
 
   const workshopPreviewSolution = useMemo(
@@ -8199,7 +8293,7 @@ export default function App() {
             s.shakeTimer = 0.32;
             s.shakeIntensity = 5;
             gameAudio.playErrorBuzz();
-            s.banner = {
+            setNightNoticeUI({
               getText: (l) => {
                 const wLabel =
                   wreckedSnapshot.length === 1
@@ -8218,36 +8312,32 @@ export default function App() {
               },
               getSubtext: (l) =>
                 l === 'ja'
-                  ? `信頼 ${trustAfter}/${MAX_TRUST}${springBonuses.matchBonus > 0 ? '・ゾロ目 ゼンマイ+1' : ' — まだ立て直せます'}${coinSuffixJa}${starSuffixJa}`
-                  : `Trust ${trustAfter}/${MAX_TRUST}${springBonuses.matchBonus > 0 ? ' · Match +1 Spring' : ' — Hold steady'}${coinSuffixEn}${starSuffixEn}`,
-              life: 2.5,
-              maxLife: 2.5,
-              color: '#ff7b6b',
-            };
+                  ? `信頼 ${trustAfter}/${MAX_TRUST}${springBonuses.matchBonus > 0 ? '・ゾロ目 ゼンマイ+1' : ''}${coinSuffixJa}${starSuffixJa}`
+                  : `Trust ${trustAfter}/${MAX_TRUST}${springBonuses.matchBonus > 0 ? ' · Match +1 Spring' : ''}${coinSuffixEn}${starSuffixEn}`,
+              tone: 'rose',
+            });
           } else if (rescuedCount >= 2) {
             const simBonus = getConfig('simultaneousBonusScore');
             const totalSimBonus = simBonus * (rescuedCount - 1);
             s.shakeTimer = 0.25;
             s.shakeIntensity = 3.5;
             gameAudio.playPowerupChime();
-            s.banner = {
+            setNightNoticeUI({
               getText: (l) =>
                 l === 'ja'
                   ? `${rescuedCount}隻同時救助！`
                   : `${rescuedCount} Boats Rescued Together!`,
               getSubtext: (l) =>
                 l === 'ja'
-                  ? `ボーナス +${totalSimBonus}点 ＆ ゼンマイ +${springBonuses.totalBonus}${coinSuffixJa}${starSuffixJa}`
+                  ? `ボーナス +${totalSimBonus}点・ゼンマイ +${springBonuses.totalBonus}${coinSuffixJa}${starSuffixJa}`
                   : `Bonus +${totalSimBonus} pts & +${springBonuses.totalBonus} ${springBonuses.totalBonus > 1 ? 'Springs' : 'Spring'}${coinSuffixEn}${starSuffixEn}`,
-              life: 2.6,
-              maxLife: 2.6,
-              color: '#fde047',
-            };
+              tone: 'gold',
+            });
           } else if (rescuedCount === 1 && rescuedFirst) {
             s.shakeTimer = 0.14;
             s.shakeIntensity = 2;
             gameAudio.playCoinPickup();
-            s.banner = {
+            setNightNoticeUI({
               getText: (l) =>
                 l === 'ja'
                   ? `${getBoatName(rescuedFirst.id, l, rescuedFirst.name)} 帰港！`
@@ -8260,16 +8350,14 @@ export default function App() {
                   : l === 'ja'
                     ? `+${earned} 点${coinSuffixJa}${starSuffixJa}`
                     : `+${earned} pts${coinSuffixEn}${starSuffixEn}`,
-              life: 2.0,
-              maxLife: 2.0,
-              color: '#fcd34d',
-            };
+              tone: 'gold',
+            });
           } else if (shineRes.rescuedThisTurn > 0) {
             const convoySaved = shineRes.rescuedThisTurn;
             s.shakeTimer = 0.12;
             s.shakeIntensity = 1.6;
             gameAudio.playCoinPickup();
-            s.banner = {
+            setNightNoticeUI({
               getText: (l) =>
                 l === 'ja'
                   ? `船団から${convoySaved}隻帰港！`
@@ -8278,25 +8366,21 @@ export default function App() {
                 l === 'ja'
                   ? `最後の1隻まで導くと貨幣+3${springBonuses.matchBonus > 0 ? '・ゾロ目 ゼンマイ+1' : ''}${starSuffixJa}`
                   : `Rescue the last boat for +3 Coins${springBonuses.matchBonus > 0 ? ' · Match +1 Spring' : ''}${starSuffixEn}`,
-              life: 2.2,
-              maxLife: 2.2,
-              color: '#fde68a',
-            };
+              tone: 'gold',
+            });
           } else if (springBonuses.matchBonus > 0) {
             gameAudio.playPowerupChime();
-            s.banner = {
+            setNightNoticeUI({
               getText: (l) => `${formatMatchBadge(l, matchMult)}！`,
               getSubtext: (l) =>
                 l === 'ja'
                   ? `ゼンマイ +1 回復${starSuffixJa}`
                   : `+1 Spring recovered${starSuffixEn}`,
-              life: 2.0,
-              maxLife: 2.0,
-              color: '#fde047',
-            };
+              tone: 'gold',
+            });
           } else if (shineRes.clearedSeagulls.length > 0) {
             gameAudio.playPowerupChime();
-            s.banner = {
+            setNightNoticeUI({
               getText: (l) => getSeagullFlewText(l),
               getSubtext:
                 earnedStars > 0
@@ -8305,13 +8389,11 @@ export default function App() {
                         ? `余剰の光 +★${earnedStars}（累計 ★${s.stars}）`
                         : `Leftover Light +★${earnedStars} (Total ★${s.stars})`
                   : undefined,
-              life: 2.2,
-              maxLife: 2.2,
-              color: '#a5f3fc',
-            };
+              tone: 'cyan',
+            });
           } else if (earnedStars > 0) {
             gameAudio.playCoinPickup();
-            s.banner = {
+            setNightNoticeUI({
               getText: (l) =>
                 l === 'ja'
                   ? `余剰の光が星に！ +★${earnedStars}`
@@ -8320,10 +8402,8 @@ export default function App() {
                 l === 'ja'
                   ? `累計 ★${s.stars}`
                   : `Total ★${s.stars}`,
-              life: 1.9,
-              maxLife: 1.9,
-              color: '#fde047',
-            };
+              tone: 'gold',
+            });
           } else {
             gameAudio.playHoverMicroTone();
           }
@@ -8454,9 +8534,6 @@ export default function App() {
           s.turnNumber = toDisplayTurnNumber(advRes.nextTurnIndex);
           s.pendingSpawns = advRes.remainingPendingSpawns;
           s.linerStatus = advRes.nextLinerStatus;
-          setConvoyIntroBannerUI(false);
-          setTwinIntroBannerUI(false);
-          setFogIntroBannerUI(false);
           for (let i = 0; i < advRes.dueSpawnsResolved.length; i++) {
             const sp = advRes.dueSpawnsResolved[i];
             const uid = `n${curNight}_t${advRes.nextTurnIndex}_${s.nextSpawnOrder}_${i}`;
@@ -8469,19 +8546,19 @@ export default function App() {
               if (!s.announcedBoatTypes.includes('convoy')) {
                 s.announcedBoatTypes.push('convoy');
               }
-              setConvoyIntroBannerUI(true);
+              if (!newlyAnnouncedKind) newlyAnnouncedKind = 'convoy';
             } else if (sp.kind === 'twin' && !s.seenTwinHint) {
               s.seenTwinHint = true;
               if (!s.announcedBoatTypes.includes('twin')) {
                 s.announcedBoatTypes.push('twin');
               }
-              setTwinIntroBannerUI(true);
+              if (!newlyAnnouncedKind) newlyAnnouncedKind = 'twin';
             } else if (sp.kind === 'fog' && !s.seenFogHint) {
               s.seenFogHint = true;
               if (!s.announcedBoatTypes.includes('fog')) {
                 s.announcedBoatTypes.push('fog');
               }
-              setFogIntroBannerUI(true);
+              if (!newlyAnnouncedKind) newlyAnnouncedKind = 'fog';
             } else if (
               (sp.kind === 'fast' || sp.kind === 'liner') &&
               !s.announcedBoatTypes.includes(sp.kind)
@@ -8506,31 +8583,26 @@ export default function App() {
             const gCount = advRes.seagullSpawnedCount;
             if (newlyAnnouncedKind) {
               const annKind = newlyAnnouncedKind;
-              s.banner = {
+              setNightNoticeUI({
                 getText: (l) => getSeagullArrivedText(l, gCount),
                 getSubtext: (l) => getBoatRuleSummary(l, annKind),
-                life: 4.0,
-                maxLife: 4.0,
-                color: '#67e8f9',
-              };
+                tone: 'cyan',
+              });
             } else {
-              s.banner = {
+              setNightNoticeUI({
                 getText: (l) => getSeagullArrivedText(l, gCount),
                 getSubtext: (l) => getSeagullRuleText(l),
-                life: 3.8,
-                maxLife: 3.8,
-                color: '#67e8f9',
-              };
+                tone: 'cyan',
+              });
             }
           } else if (newlyAnnouncedKind) {
             const annKind = newlyAnnouncedKind;
             const activeMode = s.gameMode;
-            s.banner = {
-              getText: (l) => getBoatRuleSummary(l, annKind, activeMode, curNight),
-              life: 3.6,
-              maxLife: 3.6,
-              color: '#fde047',
-            };
+            setNightNoticeUI({
+              getText: (l) =>
+                getBoatRuleSummary(l, annKind, activeMode, curNight),
+              tone: 'gold',
+            });
           }
 
           setReelsUI(cloneReels(s.reels));
@@ -9419,6 +9491,30 @@ export default function App() {
       !isGameMenuOpenRef.current &&
       !isHowToPlayOpenRef.current;
 
+    // Background sea-lane tap targets (lowest priority; overridden by specific boat/tag hit regions pushed later)
+    if (canEdit && s.turnPhase !== 'SPINNING') {
+      const mid01 = (L.rowY[0] + L.rowY[1]) * 0.5;
+      const mid12 = (L.rowY[1] + L.rowY[2]) * 0.5;
+      const laneBands: readonly [number, number][] = [
+        [0, mid01],
+        [mid01, mid12],
+        [mid12, L.h],
+      ];
+      for (const laneIdx of [0, 1, 2] as const) {
+        const [topY, botY] = laneBands[laneIdx];
+        newHitRegions.push({
+          id: `sea_lane_${laneIdx}`,
+          rect: {
+            x: L.lighthouseW,
+            y: topY,
+            w: Math.max(40, L.w - L.lighthouseW),
+            h: Math.max(24, botY - topY),
+          },
+          onTap: () => inspectLane(laneIdx),
+        });
+      }
+    }
+
     interface PendingBoatTag {
       boat: ActiveBoat;
       tagKey: string;
@@ -9465,11 +9561,15 @@ export default function App() {
     ) => {
       if (mode === 'single') {
         const fontPx =
-          singleText.length >= 4
-            ? Math.min(baseFontPx, 16)
-            : singleText.length === 3
-              ? Math.min(baseFontPx, 18)
-              : baseFontPx;
+          singleText.length >= 6
+            ? Math.min(baseFontPx, 13.5)
+            : singleText.length === 5
+              ? Math.min(baseFontPx, 14.5)
+              : singleText.length === 4
+                ? Math.min(baseFontPx, 16)
+                : singleText.length === 3
+                  ? Math.min(baseFontPx, 18)
+                  : baseFontPx;
         return {
           fontPx,
           arrowFontPx: fontPx,
@@ -9478,18 +9578,22 @@ export default function App() {
       }
       const totalChars = beforeText.length + afterText.length;
       const ratio =
-        totalChars >= 6
-          ? 0.56
-          : totalChars >= 5
-            ? 0.6
-            : totalChars === 4
-              ? 0.68
-              : 0.74;
+        totalChars >= 9
+          ? 0.48
+          : totalChars >= 7
+            ? 0.53
+            : totalChars >= 6
+              ? 0.56
+              : totalChars >= 5
+                ? 0.6
+                : totalChars === 4
+                  ? 0.68
+                  : 0.74;
       const fontPx = Math.max(
-        totalChars >= 6 ? 11.5 : 12,
+        totalChars >= 8 ? 10.5 : totalChars >= 6 ? 11.5 : 12,
         Math.round(baseFontPx * ratio),
       );
-      const arrowFontPx = Math.max(10, Math.round(fontPx * 0.84));
+      const arrowFontPx = Math.max(9.5, Math.round(fontPx * 0.84));
       return {
         fontPx,
         arrowFontPx,
@@ -9501,12 +9605,16 @@ export default function App() {
       ? activeShineAnim.allocation
       : s.allocation;
     const pendingDriftingTags: PendingBoatTag[] = [];
+    let activeLinerHullBounds: SkyTagRect | null = null;
     let pendingLinerTurnsPill: {
       uid: string;
       bx: number;
+      drawTopY: number;
+      drawW: number;
       linerTurnsLeft: number;
       linerUrgent: boolean;
       canSave: boolean;
+      crownRect?: SkyTagRect;
       alpha: number;
     } | null = null;
     const orderedBoats = s.activeBoats
@@ -9523,6 +9631,14 @@ export default function App() {
         const drawH = dy * (300 / 90);
         const drawW = drawH * getConfig('assetBoatOceanLinerAspectRatio');
         const drawTopY = L.rowY[0] + bobY - (76 / 300) * drawH;
+        if (boat.status === 'DRIFTING') {
+          activeLinerHullBounds = {
+            left: bx - drawW * 0.44,
+            top: drawTopY + drawH * 0.08,
+            right: bx + drawW * 0.44,
+            bottom: drawTopY + drawH * 0.94,
+          };
+        }
         const isFlipped =
           boat.status === 'DRIFTING' || boat.status === 'WRECKED';
         const alloc = activeAllocForTags.byBoat[boat.uid];
@@ -9701,8 +9817,9 @@ export default function App() {
           ctx.stroke();
 
           if (boat.status === 'DRIFTING') {
+            const sym = LANE_SYMBOLS[lane];
             let mode: 'single' | 'transition' = 'single';
-            let tagText = `${remBefore}`;
+            let tagText = `${sym} ${remBefore}`;
             let beforeText = '';
             let afterText = '';
             let confirmedLit = false;
@@ -9710,27 +9827,27 @@ export default function App() {
             let previewPartial = false;
 
             if (isAlreadyLit) {
-              tagText = '✓';
+              tagText = `${sym} ✓`;
               confirmedLit = true;
             } else if (laneHitByBeam) {
               if (remAfter === 0) {
-                tagText = '✓';
+                tagText = `${sym} ✓`;
                 confirmedLit = true;
               } else {
-                tagText = `${remAfter}`;
+                tagText = `${sym} ${remAfter}`;
               }
             } else if (isPreviewActive && incLane > 0) {
               if (remAfter === 0) {
                 mode = 'transition';
-                beforeText = `${remBefore}`;
+                beforeText = `${sym} ${remBefore}`;
                 afterText = '✓';
-                tagText = `${remBefore} → ✓`;
+                tagText = `${sym} ${remBefore}→✓`;
                 previewRescue = true;
               } else if (remAfter < remBefore) {
                 mode = 'transition';
-                beforeText = `${remBefore}`;
+                beforeText = `${sym} ${remBefore}`;
                 afterText = `${remAfter}`;
-                tagText = `${remBefore} → ${remAfter}`;
+                tagText = `${sym} ${remBefore}→${remAfter}`;
                 previewPartial = true;
               }
             }
@@ -9782,6 +9899,7 @@ export default function App() {
         }
 
         // Top Ready-for-Rescue / Rescued crown pill for the Ocean Liner
+        let linerCrownRect: SkyTagRect | undefined;
         if (
           (boat.status === 'DRIFTING' && canSave) ||
           (boat.status === 'RESCUED' && boat.alpha > 0.15)
@@ -9800,6 +9918,12 @@ export default function App() {
             Math.min(L.w - tagW - 4, bx - tagW / 2),
           );
           const tagY = Math.max(4, drawTopY + 2);
+          linerCrownRect = {
+            left: tagX - 2,
+            top: tagY - 2,
+            right: tagX + tagW + 2,
+            bottom: tagY + pillH + 2,
+          };
           ctx.save();
           ctx.shadowColor = '#fde047';
           ctx.shadowBlur = 12;
@@ -9822,25 +9946,40 @@ export default function App() {
           pendingLinerTurnsPill = {
             uid: boat.uid,
             bx,
+            drawTopY,
+            drawW,
             linerTurnsLeft,
             linerUrgent: linerTurnsLeft <= 2,
             canSave,
+            crownRect: linerCrownRect,
             alpha: boat.alpha,
           };
         }
 
-        // Tap hit region covering the entire 3-lane Ocean Liner hull
+        // Tap hit regions split by lane covering the entire 3-lane Ocean Liner hull
         if (canEdit && boat.status === 'DRIFTING' && s.turnPhase !== 'SPINNING') {
-          newHitRegions.push({
-            id: `boat_${boat.uid}`,
-            rect: {
-              x: Math.max(L.lighthouseW, bx - drawW / 2 - 4),
-              y: Math.max(0, drawTopY),
-              w: Math.max(36, drawW + 8),
-              h: Math.min(L.h, drawH),
-            },
-            onTap: () => inspectBoat(boat.uid),
-          });
+          const mid01 = (L.rowY[0] + L.rowY[1]) * 0.5;
+          const mid12 = (L.rowY[1] + L.rowY[2]) * 0.5;
+          const linerBands: readonly [number, number][] = [
+            [Math.max(0, drawTopY), mid01],
+            [mid01, mid12],
+            [mid12, Math.min(L.h, drawTopY + drawH)],
+          ];
+          for (const laneIdx of [0, 1, 2] as const) {
+            const [y0, y1] = linerBands[laneIdx];
+            if (y1 > y0 + 2) {
+              newHitRegions.push({
+                id: `boat_${boat.uid}_hull_${laneIdx}`,
+                rect: {
+                  x: Math.max(L.lighthouseW, bx - drawW / 2 - 4),
+                  y: y0,
+                  w: Math.max(36, drawW + 8),
+                  h: y1 - y0,
+                },
+                onTap: () => inspectBoat(boat.uid, laneIdx),
+              });
+            }
+          }
         }
 
         ctx.restore();
@@ -10882,7 +11021,8 @@ export default function App() {
     };
 
     const nextAllBindings = new Map<string, LaneTagSlotBinding>();
-    let maxLane2TagBottom = L.rowY[2] + 8;
+    let lane0LinerTagBounds: SkyTagRect | null = null;
+    const lane0PlacedTags: SkyTagRect[] = [];
     for (let lane = 0; lane < NUM_ROWS; lane++) {
       const laneIdx = lane as 0 | 1 | 2;
       const laneTags = pendingDriftingTags.filter((t) => t.lane === laneIdx);
@@ -10897,6 +11037,7 @@ export default function App() {
         mastTopY: t.mastTopY,
         anchorY: t.anchorY,
         hullAnchorY: t.hullAnchorY,
+        isLiner: t.boat.kind === 'liner',
         textMode: t.mode,
         text: t.tagText,
         beforeText: t.beforeText,
@@ -10915,6 +11056,25 @@ export default function App() {
         spawnOrder: t.boat.spawnOrder,
       }));
 
+      const laneHalfSpan = Math.max(
+        24,
+        Math.min(L.rowY[1] - L.rowY[0], L.rowY[2] - L.rowY[1]) * 0.48,
+      );
+      const laneLinerHullRect: SkyTagRect | null = activeLinerHullBounds
+        ? {
+            left: activeLinerHullBounds.left,
+            right: activeLinerHullBounds.right,
+            top: Math.max(
+              activeLinerHullBounds.top,
+              L.rowY[laneIdx] - laneHalfSpan,
+            ),
+            bottom: Math.min(
+              activeLinerHullBounds.bottom,
+              L.rowY[laneIdx] + laneHalfSpan,
+            ),
+          }
+        : null;
+
       const solved = computeLaneBoatTagLayouts(inputs, {
         lane: laneIdx,
         canvasWidth: L.w,
@@ -10923,6 +11083,7 @@ export default function App() {
         safeLeft,
         safeRight,
         skyTagBounds,
+        linerHullRect: laneLinerHullRect,
         minHorizGap: 6,
         minVertGap: 5,
         measureTextWidth: measureCanvasText,
@@ -11114,7 +11275,8 @@ export default function App() {
           const afterW = ctx.measureText(t.afterText).width;
           ctx.font = `800 ${arrowPx}px "Zen Maru Gothic", system-ui, sans-serif`;
           const arrowW = sepText.length > 0 ? ctx.measureText(sepText).width : 0;
-          const gap = sepText.length > 0 ? 2.5 : 3;
+          const gap =
+            sepText.length > 0 ? (t.boat.kind === 'liner' ? 1.5 : 2.5) : 3;
           const totalW =
             sepText.length > 0
               ? beforeW + gap + arrowW + gap + afterW
@@ -11180,12 +11342,22 @@ export default function App() {
         }
         ctx.restore();
 
-        if (laneIdx === 2 && layout.outerBottom > maxLane2TagBottom) {
-          maxLane2TagBottom = layout.outerBottom;
+        if (laneIdx === 0) {
+          const rBox: SkyTagRect = {
+            left: layout.outerLeft,
+            top: layout.outerTop,
+            right: layout.outerRight,
+            bottom: layout.outerBottom,
+          };
+          lane0PlacedTags.push(rBox);
+          if (t.boat.kind === 'liner') {
+            lane0LinerTagBounds = rBox;
+          }
         }
 
         if (canEdit && s.turnPhase !== 'SPINNING') {
           if (t.boat.kind === 'liner' || t.boat.kind === 'twin') {
+            const tapLane = t.lane;
             newHitRegions.push({
               id: `boat_${t.boat.uid}_tag_${t.lane}`,
               rect: {
@@ -11194,7 +11366,7 @@ export default function App() {
                 w: layout.width + 6,
                 h: layout.height + 6,
               },
-              onTap: () => inspectBoat(t.boat.uid),
+              onTap: () => inspectBoat(t.boat.uid, tapLane),
             });
           } else {
             const prevMidX =
@@ -11226,7 +11398,7 @@ export default function App() {
                 w: Math.max(24, hitRight - hitLeft),
                 h: hitBottom - hitTop,
               },
-              onTap: () => inspectBoat(t.boat.uid),
+              onTap: () => inspectBoat(t.boat.uid, t.lane),
             });
           }
         }
@@ -11235,6 +11407,7 @@ export default function App() {
       if (canEdit && s.turnPhase !== 'SPINNING') {
         for (const {t, layout} of orderedLaneTags) {
           if (t.boat.kind === 'liner' || t.boat.kind === 'twin') continue;
+          const tapLane = t.lane;
           newHitRegions.push({
             id: `boat_tag_${t.boat.uid}`,
             rect: {
@@ -11243,13 +11416,14 @@ export default function App() {
               w: layout.width + 4,
               h: layout.height + 4,
             },
-            onTap: () => inspectBoat(t.boat.uid),
+            onTap: () => inspectBoat(t.boat.uid, tapLane),
           });
         }
       }
     }
     tagSlotBindingsRef.current = nextAllBindings;
 
+    // Ocean Liner Turn-Deadline Badge: distinct warm amber-bordered clock pill placed above the Liner's bow/bridge
     if (pendingLinerTurnsPill) {
       const lp = pendingLinerTurnsPill;
       const turnsText = formatOceanLinerTurnsLeft(
@@ -11257,41 +11431,104 @@ export default function App() {
         lp.linerTurnsLeft,
         lp.linerUrgent,
       );
-      const turnsFontPx = Math.max(9.5, L.tagFontPx - 3.5);
-      const turnsPillH = Math.max(17, L.tagH - 5);
+      const turnsFontPx = Math.max(9.5, Math.min(11.5, L.tagFontPx - 5));
+      const turnsPillH = Math.max(17, Math.min(20, L.tagH - 6));
+      const clockR = 4.4;
+      const clockSpace = clockR * 2 + 4;
       ctx.save();
       ctx.globalAlpha = lp.alpha;
-      ctx.font = `900 ${turnsFontPx}px "Zen Maru Gothic", sans-serif`;
+      ctx.font = `900 ${turnsFontPx}px "Zen Maru Gothic", system-ui, sans-serif`;
       const turnsTextW = ctx.measureText(turnsText).width;
-      const turnsTagW = Math.max(58, Math.min(126, turnsTextW + 14));
-      const turnsTagX = Math.max(
+      const turnsTagW = Math.max(
+        56,
+        Math.min(118, Math.ceil(turnsTextW + clockSpace + 12)),
+      );
+
+      const avoidTopRects: SkyTagRect[] = [
+        skyTagBounds,
+        ...lane0PlacedTags,
+        ...(lp.crownRect ? [lp.crownRect] : []),
+      ];
+      const preferredAboveY = lane0LinerTagBounds
+        ? Math.max(3, lane0LinerTagBounds.top - turnsPillH - 3)
+        : Math.max(3, lp.drawTopY + 1);
+      const candPositions: Array<{x: number; y: number}> = [
+        {x: lp.bx - turnsTagW / 2, y: preferredAboveY},
+        {x: lp.bx - lp.drawW * 0.48 - turnsTagW * 0.5, y: Math.max(3, lp.drawTopY + 1)},
+        {x: lp.bx + lp.drawW * 0.48 - turnsTagW * 0.5, y: Math.max(3, lp.drawTopY + 1)},
+        {
+          x: lane0LinerTagBounds
+            ? lane0LinerTagBounds.left - turnsTagW - 5
+            : lp.bx - turnsTagW - 6,
+          y: Math.max(3, preferredAboveY),
+        },
+        {
+          x: lane0LinerTagBounds
+            ? lane0LinerTagBounds.right + 5
+            : lp.bx + 6,
+          y: Math.max(3, preferredAboveY),
+        },
+      ];
+
+      let turnsTagX = Math.max(
         L.lighthouseW + 4,
         Math.min(L.w - turnsTagW - 4, lp.bx - turnsTagW / 2),
       );
-      const turnsTagY = Math.min(
-        L.h - turnsPillH - 2,
-        Math.max(L.rowY[2] + 10, maxLane2TagBottom + 3),
-      );
+      let turnsTagY = Math.max(3, preferredAboveY);
+      let bestOverlap = Infinity;
 
-      drawRoundedRect(ctx, turnsTagX, turnsTagY, turnsTagW, turnsPillH, 8.5);
+      for (const c of candPositions) {
+        const cx = Math.max(
+          L.lighthouseW + 4,
+          Math.min(L.w - turnsTagW - 4, c.x),
+        );
+        const cy = Math.max(3, Math.min(L.h - turnsPillH - 3, c.y));
+        let ov = 0;
+        for (const r of avoidTopRects) {
+          const ox =
+            Math.min(cx + turnsTagW + 3, r.right) - Math.max(cx, r.left - 3);
+          const oy =
+            Math.min(cy + turnsPillH + 2, r.bottom) - Math.max(cy, r.top - 2);
+          if (ox > 0 && oy > 0) ov += ox * oy;
+        }
+        if (ov < bestOverlap) {
+          bestOverlap = ov;
+          turnsTagX = cx;
+          turnsTagY = cy;
+          if (ov === 0) break;
+        }
+      }
+
+      drawRoundedRect(ctx, turnsTagX, turnsTagY, turnsTagW, turnsPillH, 9);
       ctx.fillStyle = lp.linerUrgent
-        ? 'rgba(153, 27, 27, 0.96)'
-        : 'rgba(10, 17, 30, 0.94)';
+        ? 'rgba(127, 29, 29, 0.96)'
+        : 'rgba(42, 24, 8, 0.96)';
       ctx.fill();
-      ctx.lineWidth = lp.linerUrgent ? 2.1 : 1.7;
-      ctx.strokeStyle = lp.linerUrgent
-        ? '#ff6b5a'
-        : lp.canSave
-          ? '#fde047'
-          : '#67e8f9';
+      ctx.lineWidth = lp.linerUrgent ? 2.0 : 1.75;
+      ctx.strokeStyle = lp.linerUrgent ? '#ff6b5a' : '#f59e0b';
       ctx.stroke();
 
-      ctx.textAlign = 'center';
+      // Mini clock icon on left side so this pill NEVER reads like a 4th light-requirement tag
+      const clockCx = turnsTagX + 6 + clockR;
+      const clockCy = turnsTagY + turnsPillH / 2;
+      ctx.strokeStyle = lp.linerUrgent ? '#fecaca' : '#fcd34d';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.arc(clockCx, clockCy, Math.max(0, clockR), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(clockCx, clockCy);
+      ctx.lineTo(clockCx, clockCy - clockR * 0.58);
+      ctx.moveTo(clockCx, clockCy);
+      ctx.lineTo(clockCx + clockR * 0.48, clockCy + clockR * 0.25);
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = lp.linerUrgent ? '#fecaca' : '#e0f2fe';
+      ctx.fillStyle = lp.linerUrgent ? '#fecaca' : '#fef3c7';
       ctx.fillText(
         turnsText,
-        turnsTagX + turnsTagW / 2,
+        clockCx + clockR + 3.5,
         turnsTagY + turnsPillH / 2 + 0.5,
       );
       ctx.restore();
@@ -11389,45 +11626,7 @@ export default function App() {
       ctx.restore();
     }
 
-    // 6. Floating Non-Blocking Banner in upper sky/sea area (kept clear of upper-left sky boats tag)
-    if (s.banner) {
-      const fadeAlpha = Math.min(1, s.banner.life * 2);
-      const bannerTitle = s.banner.getText(curLang);
-      const bannerSub = s.banner.getSubtext?.(curLang);
-      ctx.save();
-      ctx.globalAlpha = fadeAlpha;
-      const bannerLeft = L.lighthouseW + (L.w >= 340 ? 104 : 10);
-      const bw = Math.min(L.w - bannerLeft - 8, 340);
-      if (bw > 110) {
-        const bh = bannerSub ? 44 : 30;
-        const bx = bannerLeft;
-        const by = 5;
-        drawRoundedRect(ctx, bx, by, bw, bh, 10);
-        ctx.fillStyle = 'rgba(9, 15, 28, 0.9)';
-        ctx.fill();
-        ctx.lineWidth = 1.6;
-        ctx.strokeStyle = s.banner.color;
-        ctx.stroke();
-
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = s.banner.color;
-        ctx.font = `700 ${L.w < 460 ? 11.5 : 13.5}px ${getConfig('fontFamily')}`;
-        ctx.fillText(
-          bannerTitle,
-          bx + bw / 2,
-          bannerSub ? by + 14 : by + bh / 2,
-          bw - 14,
-        );
-        if (bannerSub) {
-          ctx.fillStyle = '#e2e8f0';
-          ctx.font = `700 ${L.w < 460 ? 9.5 : 11}px "Zen Maru Gothic", sans-serif`;
-          ctx.fillText(bannerSub, bx + bw / 2, by + 31, bw - 14);
-        }
-      }
-      ctx.restore();
-    }
-
+    // Notifications are routed into the Night operation guide bar (zero floating sea overlays)
     s.hitRegions = newHitRegions;
     ctx.restore();
   };
@@ -11447,6 +11646,10 @@ export default function App() {
           const currentStatus = gameStateRef.current.status;
           if (isHowToPlayOpenRef.current) {
             setIsHowToPlayOpen(false);
+          } else if (pendingSailConfirmOpenRef.current) {
+            setPendingSailConfirmOpenUI(false);
+          } else if (expandedPartDetailRef.current !== null) {
+            setExpandedPartDetailUI(null);
           } else if (breakdownReelColRef.current !== null) {
             setBreakdownReelColUI(null);
           } else if (isGameMenuOpenRef.current) {
@@ -11508,44 +11711,98 @@ export default function App() {
   ];
   const showKeyboardHints = !showTouchControls && !isMobile;
 
-  // Compute live board guidance & suggested nudge
+  // Compute live board guidance & suggested nudge (fits strictly inside fixed-height guidance slot)
   const renderGuidanceContent = () => {
+    const textScale = isShortLandscape
+      ? 'text-[10px] leading-[13px]'
+      : 'text-[11px] sm:text-xs leading-[16px]';
+
     if (inspectedBoatInfoUI) {
       const b = inspectedBoatInfoUI;
       const linerTurns =
         b.kind === 'liner' ? getOceanLinerTurnsLeft(b.grace) : null;
+      const focusLane: LaneIndex =
+        inspectedLaneUI ?? (b.kind === 'liner' ? 1 : b.lane);
+      const laneSteps = allocationUI.laneOrder[focusLane] ?? [];
+      const showAllocationOrder = laneSteps.length >= 2;
+      const orderLine = showAllocationOrder
+        ? formatLaneAllocationOrderLine(
+            lang,
+            focusLane,
+            solutionUI.laneOutputs[focusLane] ?? 0,
+            laneSteps,
+          )
+        : null;
       return (
-        <div className="flex items-start justify-between gap-1.5 w-full min-w-0">
-          <div className="flex flex-wrap items-center gap-1 min-w-0 text-[11px] sm:text-xs font-bold leading-snug">
-            <span
-              className={`px-1.5 py-0.5 rounded text-[10px] font-black shrink-0 ${
-                b.canSave
-                  ? 'bg-amber-500 text-slate-950'
-                  : b.grace <= 1
-                    ? 'bg-rose-600 text-white'
-                    : 'bg-sky-700 text-white'
-              }`}>
-              {getBoatName(b.id, lang, b.fallbackName)}
-            </span>
-            {linerTurns !== null && (
-              <span
-                data-testid="liner-turns-badge"
-                className={`px-1.5 py-0.5 rounded text-[10px] font-black shrink-0 border ${
-                  linerTurns <= 2
-                    ? 'bg-rose-950 border-rose-400 text-rose-200'
-                    : 'bg-cyan-950 border-cyan-400 text-cyan-100'
-                }`}>
-                {formatOceanLinerTurnsLeft(lang, linerTurns, linerTurns <= 2)}
-              </span>
+        <div className="flex items-center justify-between gap-1.5 w-full h-full min-w-0 overflow-hidden">
+          <div
+            className={`flex flex-col justify-center gap-[1px] min-w-0 flex-1 max-h-full overflow-y-auto touch-auto font-bold ${textScale}`}>
+            {orderLine && (
+              <div
+                data-testid="lane-allocation-order"
+                className="text-amber-200 font-sans font-extrabold truncate">
+                {orderLine}
+              </div>
             )}
-            <span className="text-slate-100 line-clamp-3">
-              {formatBoatInspectionLine(lang, {
-                ...b,
-                nightNumber: gameState.level,
-                gameMode: gameModeUI,
-                isAdjusting: turnPhaseUI === 'ADJUSTING',
-              })}
-            </span>
+            <div className="flex items-center gap-1 min-w-0">
+              <span
+                className={`px-1 py-[1px] rounded text-[9.5px] font-black leading-none shrink-0 ${
+                  b.canSave
+                    ? 'bg-amber-500 text-slate-950'
+                    : b.grace <= 1
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-sky-700 text-white'
+                }`}>
+                {getBoatName(b.id, lang, b.fallbackName)}
+              </span>
+              {linerTurns !== null && (
+                <span
+                  data-testid="liner-turns-badge"
+                  className={`px-1 py-[1px] rounded text-[9.5px] font-black leading-none shrink-0 border ${
+                    linerTurns <= 2
+                      ? 'bg-rose-950 border-rose-400 text-rose-200'
+                      : 'bg-amber-950 border-amber-400 text-amber-100'
+                  }`}>
+                  {formatOceanLinerTurnsLeft(lang, linerTurns, linerTurns <= 2)}
+                </span>
+              )}
+              <span
+                className={`text-slate-100 min-w-0 ${
+                  orderLine ? 'truncate' : 'line-clamp-2'
+                }`}>
+                {formatBoatInspectionLine(lang, {
+                  ...b,
+                  nightNumber: gameState.level,
+                  gameMode: gameModeUI,
+                  isAdjusting: turnPhaseUI === 'ADJUSTING',
+                })}
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={clearInspection}
+            className="shrink-0 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] text-slate-200 font-bold">
+            {txt.back}
+          </button>
+        </div>
+      );
+    }
+
+    if (inspectedLaneUI !== null) {
+      const laneSteps = allocationUI.laneOrder[inspectedLaneUI] ?? [];
+      const orderLine = formatLaneAllocationOrderLine(
+        lang,
+        inspectedLaneUI,
+        solutionUI.laneOutputs[inspectedLaneUI] ?? 0,
+        laneSteps,
+      );
+      return (
+        <div className="flex items-center justify-between gap-1.5 w-full h-full min-w-0 overflow-hidden">
+          <div
+            data-testid="lane-allocation-order"
+            className={`min-w-0 flex-1 font-sans font-extrabold text-amber-200 line-clamp-2 ${textScale}`}>
+            {orderLine}
           </div>
           <button
             type="button"
@@ -11559,30 +11816,24 @@ export default function App() {
 
     if (inspectedMainCellUI) {
       const pStyle = OPTICAL_PARTS[inspectedMainCellUI.partId];
-      const pName = formatPartDisplayName(
-        lang,
-        inspectedMainCellUI.partId,
-        inspectedMainCellUI.emberValue,
-      );
-      const pDesc = formatPartDescription(
+      const compactLine = formatCompactPartLine(
         lang,
         inspectedMainCellUI.partId,
         inspectedMainCellUI.emberValue,
       );
       return (
-        <div className="flex items-start justify-between gap-1.5 w-full min-w-0">
-          <div className="min-w-0 text-[11px] sm:text-xs leading-snug line-clamp-2">
+        <div className="flex items-center justify-between gap-1.5 w-full h-full min-w-0 overflow-hidden">
+          <div className={`min-w-0 flex-1 line-clamp-2 ${textScale}`}>
             {inspectedMainCellUI.hasSeagull && (
               <span className="font-black text-cyan-200 mr-1.5">
                 {getSeagullRuleText(lang)}
               </span>
             )}
             <span
-              className="font-black mr-1"
+              className="font-bold"
               style={{color: pStyle.textColor}}>
-              [{pName}]
+              {compactLine}
             </span>
-            <span className="text-slate-100 font-medium">{pDesc}</span>
           </div>
           <button
             type="button"
@@ -11590,6 +11841,40 @@ export default function App() {
             className="shrink-0 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] text-slate-200 font-bold">
             {txt.back}
           </button>
+        </div>
+      );
+    }
+
+    if (nightNoticeUI && turnPhaseUI !== 'SPINNING') {
+      const titleText = nightNoticeUI.getText(lang);
+      const subText = nightNoticeUI.getSubtext?.(lang);
+      const titleColor =
+        nightNoticeUI.tone === 'rose'
+          ? 'text-rose-200'
+          : nightNoticeUI.tone === 'cyan'
+            ? 'text-cyan-200'
+            : 'text-amber-200';
+      return (
+        <div
+          data-testid="night-guide-notice"
+          className={`flex flex-col justify-center gap-[1px] w-full min-w-0 overflow-hidden ${textScale}`}>
+          <div className="flex items-center gap-1.5 min-w-0">
+            {fourthReelNoticeUI && (
+              <span
+                data-testid="fourth-reel-notice"
+                className="px-1.5 py-[1px] rounded bg-amber-400 text-slate-950 font-sans text-[9px] leading-none font-black whitespace-nowrap shrink-0">
+                {lang === 'ja' ? '第4リール追加' : '4th Reel Added'}
+              </span>
+            )}
+            <span className={`font-extrabold truncate ${titleColor}`}>
+              {titleText}
+            </span>
+          </div>
+          {subText && (
+            <p className="text-slate-200/95 font-medium truncate">
+              {subText}
+            </p>
+          )}
         </div>
       );
     }
@@ -11664,7 +11949,8 @@ export default function App() {
     }
 
     return (
-      <p className="text-[11px] sm:text-xs text-amber-100/90 font-bold line-clamp-2 leading-snug">
+      <p
+        className={`w-full min-w-0 text-amber-100/90 font-bold line-clamp-2 ${textScale}`}>
         {msg}
       </p>
     );
@@ -11687,7 +11973,7 @@ export default function App() {
 
     return (
       <div
-        className={`w-full h-full min-h-0 bg-[#0b1526]/95 shadow-[inset_0_0_20px_rgba(200,155,79,0.16)] flex flex-col justify-between ${
+        className={`w-full h-full min-h-0 overflow-hidden bg-[#0b1526]/95 shadow-[inset_0_0_20px_rgba(200,155,79,0.16)] flex flex-col justify-between ${
           isPortrait ? 'rounded-2xl border-2 border-[#c89b4f]' : ''
         } ${
           isShortLandscape
@@ -11696,8 +11982,11 @@ export default function App() {
               ? 'px-1.5 sm:px-2.5 py-1.5 gap-1'
               : 'px-2 sm:px-3 py-1.5 gap-1'
         }`}>
-        {/* Top Per-Column Shift Up (▲) Row */}
-        <div className={`grid ${gridColsClass} items-center shrink-0`}>
+        {/* Top Per-Column Shift Up (▲) Row — Strictly Fixed Height Across All Phases */}
+        <div
+          className={`grid ${gridColsClass} items-center shrink-0 ${
+            isShortLandscape ? 'h-[26px]' : 'h-[30px] sm:h-[34px]'
+          }`}>
           <div />
           {colIndices.map((col) => {
             const offset = nudgeOffsetsUI[col] ?? 0;
@@ -11712,7 +12001,7 @@ export default function App() {
             return (
               <div
                 key={col}
-                className={`${
+                className={`min-w-0 h-full ${
                   isFourCols ? 'px-[2px] sm:px-1' : 'px-0.5 sm:px-1'
                 } flex items-center justify-center`}>
                 <button
@@ -11721,15 +12010,13 @@ export default function App() {
                   data-testid={`nudge-up-${col}`}
                   onClick={() => nudgeReel(col, 1)}
                   aria-label={formatNudgeAria(lang, col + 1, 'up')}
-                  className={`w-full ${
-                    isShortLandscape ? 'h-[26px]' : 'h-[30px] sm:h-[34px]'
-                  } rounded-lg border font-black text-xs sm:text-sm flex items-center justify-center gap-0.5 sm:gap-1 transition-colors ${
+                  className={`w-full h-full min-w-0 overflow-hidden rounded-lg border font-black text-xs sm:text-sm flex items-center justify-center gap-0.5 sm:gap-1 transition-colors ${
                     canUp
                       ? 'bg-slate-800/95 hover:bg-slate-700 active:bg-amber-600/80 border-[#c89b4f]/80 text-amber-100 shadow-sm'
                       : 'bg-slate-900/50 border-slate-800/80 text-slate-600'
                   }`}>
                   <span>▲</span>
-                  <span className="text-[10px] font-bold opacity-75">
+                  <span className="text-[10px] font-bold opacity-75 tabular-nums min-w-[14px] text-center">
                     {offset !== 0
                       ? offset > 0
                         ? `+${offset}`
@@ -11757,7 +12044,7 @@ export default function App() {
               </div>
             );
           })}
-          <div className="relative flex items-center justify-center h-full">
+          <div className="relative min-w-0 flex items-center justify-center h-full">
             {!isSpinning && solutionUI.matchMultiplier > 1 ? (
               <span
                 data-testid="match-badge"
@@ -11872,7 +12159,7 @@ export default function App() {
 
             return (
               <React.Fragment key={row}>
-                <div className="relative z-[1] flex items-center justify-center h-full">
+                <div className="relative z-[1] min-h-0 min-w-0 flex items-center justify-center h-full">
                   <PilotFlameSvg
                     isGlowing={pilotGlowActive}
                     wickLevel={wickLevelUI}
@@ -11920,10 +12207,10 @@ export default function App() {
 
                   return (
                     <div
-                      key={`${col}-${row}-${nudgeNonceUI[col] ?? 0}`}
-                      className={`relative z-[1] h-full w-full ${
+                      key={`${col}-${row}`}
+                      className={`relative z-[1] h-full w-full min-h-0 min-w-0 ${
                         isFourCols ? 'p-[2px] sm:p-1' : 'p-[3px] sm:p-1'
-                      } flex items-center justify-center ${animClass}`}>
+                      } flex items-center justify-center`}>
                       <button
                         type="button"
                         disabled={isSpinning}
@@ -11960,29 +12247,33 @@ export default function App() {
                                   ? 'none'
                                   : `inset 0 0 10px ${part.glowColor}`,
                         }}
-                        className={`relative w-full h-full rounded-xl border-2 flex items-center justify-center ${
+                        className={`relative w-full h-full min-h-0 min-w-0 overflow-hidden rounded-xl border-2 flex items-center justify-center ${
                           isFourCols ? 'p-0.5 sm:p-1' : 'p-1 sm:p-1.5'
-                        } transition-all active:scale-[0.96] ${
+                        } transition-colors active:scale-[0.96] ${
                           isColSpinning ? 'opacity-85 blur-[0.4px]' : ''
                         }`}>
-                        <OpticalPartIcon
-                          partId={partId}
-                          emberValue={emberVal}
-                          lang={lang}
-                          className={`w-full h-full max-h-[60px] lg:max-h-[88px] ${
-                            hasSeagull ? 'opacity-35' : ''
-                          }`}
-                        />
-                        {hasSeagull && (
-                          <div
-                            data-testid={`seagull-icon-${col}-${row}`}
-                            className="absolute inset-0 flex items-center justify-center p-0.5 sm:p-1 pointer-events-none">
-                            <SeagullSvg
-                              className="w-[82%] h-[82%] max-w-[52px] max-h-[52px] drop-shadow-[0_2px_6px_rgba(2,6,23,0.95)]"
-                              label={lang === 'ja' ? 'カモメ' : 'Seagull'}
-                            />
-                          </div>
-                        )}
+                        <div
+                          key={nudgeNonceUI[col] ?? 0}
+                          className={`relative w-full h-full flex items-center justify-center ${animClass}`}>
+                          <OpticalPartIcon
+                            partId={partId}
+                            emberValue={emberVal}
+                            lang={lang}
+                            className={`w-full h-full max-h-[60px] lg:max-h-[88px] ${
+                              hasSeagull ? 'opacity-35' : ''
+                            }`}
+                          />
+                          {hasSeagull && (
+                            <div
+                              data-testid={`seagull-icon-${col}-${row}`}
+                              className="absolute inset-0 flex items-center justify-center p-0.5 sm:p-1 pointer-events-none">
+                              <SeagullSvg
+                                className="w-[82%] h-[82%] max-w-[52px] max-h-[52px] drop-shadow-[0_2px_6px_rgba(2,6,23,0.95)]"
+                                label={lang === 'ja' ? 'カモメ' : 'Seagull'}
+                              />
+                            </div>
+                          )}
+                        </div>
                       </button>
                       {growthEvent && (
                         <span
@@ -12006,7 +12297,7 @@ export default function App() {
                   ref={(el) => {
                     reelRowRefs.current[row] = el;
                   }}
-                  className="relative z-[1] flex items-center justify-center h-full px-[1px]">
+                  className="relative z-[1] min-h-0 min-w-0 flex items-center justify-center h-full px-[1px]">
                   {!isPortrait && (
                     <div
                       aria-hidden="true"
@@ -12046,6 +12337,7 @@ export default function App() {
                       compact={isFourCols}
                       shortLandscape={isShortLandscape}
                       lang={lang}
+                      onClick={() => inspectLane(laneIdx)}
                     />
                   </div>
                 </div>
@@ -12054,8 +12346,11 @@ export default function App() {
           })}
         </div>
 
-        {/* Bottom Per-Column Controls: ▼ Shift Down + Padlock Lock/Unlock */}
-        <div className={`grid ${gridColsClass} items-start shrink-0`}>
+        {/* Bottom Per-Column Controls: ▼ Shift Down + Padlock Lock/Unlock — Strictly Fixed Height Across All Phases */}
+        <div
+          className={`grid ${gridColsClass} items-start shrink-0 ${
+            isShortLandscape ? 'h-[30px]' : 'h-[63px] sm:h-[68px]'
+          }`}>
           <div />
           {colIndices.map((col) => {
             const canDown =
@@ -12075,7 +12370,7 @@ export default function App() {
             return (
               <div
                 key={col}
-                className={`${
+                className={`min-w-0 h-full ${
                   isFourCols ? 'px-[2px] sm:px-1' : 'px-0.5 sm:px-1'
                 } flex ${
                   isShortLandscape ? 'flex-row gap-1' : 'flex-col gap-1'
@@ -12090,7 +12385,7 @@ export default function App() {
                     isShortLandscape
                       ? 'flex-1 h-[30px]'
                       : 'w-full h-[30px] sm:h-[33px]'
-                  } rounded-lg border font-black text-xs sm:text-sm flex items-center justify-center gap-0.5 sm:gap-1 transition-colors ${
+                  } min-w-0 overflow-hidden rounded-lg border font-black text-xs sm:text-sm flex items-center justify-center gap-0.5 sm:gap-1 transition-colors ${
                     canDown
                       ? 'bg-slate-800/95 hover:bg-slate-700 active:bg-amber-600/80 border-[#c89b4f]/80 text-amber-100 shadow-sm'
                       : 'bg-slate-900/50 border-slate-800/80 text-slate-600'
@@ -12125,7 +12420,7 @@ export default function App() {
                     isShortLandscape
                       ? 'flex-1 h-[30px]'
                       : 'w-full h-[29px] sm:h-[31px]'
-                  } rounded-lg border font-bold ${
+                  } min-w-0 overflow-hidden rounded-lg border font-bold ${
                     isFourCols
                       ? 'text-[9.5px] sm:text-xs px-0.5'
                       : 'text-[10px] sm:text-xs'
@@ -12138,8 +12433,12 @@ export default function App() {
                         ? 'bg-slate-800/90 hover:bg-slate-700 border-slate-500 text-slate-100'
                         : 'bg-slate-900/60 border-slate-800 text-slate-500'
                   }`}>
-                  {isLocked ? <Lock size={10} /> : <Unlock size={10} />}
-                  <span>
+                  {isLocked ? (
+                    <Lock size={10} className="shrink-0" />
+                  ) : (
+                    <Unlock size={10} className="shrink-0" />
+                  )}
+                  <span className="truncate">
                     {formatLockButtonLabel(
                       lang,
                       isLocked,
@@ -12156,7 +12455,7 @@ export default function App() {
     );
   };
 
-  // --- Shared Clockwork, Guidance & Primary Action Section ---
+  // --- Shared Clockwork, Guidance & Primary Action Section (Portrait — Strictly Fixed Height Across All Phases) ---
   const renderClockworkAndAction = () => {
     const isIlluminatingBusy = turnPhaseUI === 'ILLUMINATING';
     const isSpinningPhase = turnPhaseUI === 'SPINNING';
@@ -12170,16 +12469,15 @@ export default function App() {
             : txt.shining;
 
     return (
-      <div className="w-full h-full flex flex-col justify-between gap-1">
-        {/* Clockwork count + Recovery counter + Reset + 2-line-capable Guidance */}
+      <div className="w-full flex flex-col gap-1.5">
+        {/* Clockwork count + Recovery counter + Reset + Fixed-Height 2-Line Guidance Box */}
         <div
-          className={`rounded-xl bg-[#0d182b]/95 border border-amber-500/35 flex flex-col gap-0.5 shrink-0 ${
-            isShortLandscape ? 'px-2 py-1' : 'px-2.5 py-1.5'
-          }`}>
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          data-testid="night-guide-card"
+          className="h-[80px] shrink-0 overflow-hidden rounded-xl bg-[#0d182b]/95 border border-amber-500/35 px-2.5 py-1.5 flex flex-col justify-between">
+          <div className="h-[22px] shrink-0 flex items-center justify-between gap-1 flex-nowrap overflow-hidden">
+            <div className="flex items-center gap-1 min-w-0 flex-nowrap overflow-hidden">
               <span
-                className={`px-1.5 py-0.5 rounded border text-[11px] sm:text-xs font-black whitespace-nowrap ${
+                className={`px-1.5 py-[2px] rounded border text-[10.5px] sm:text-xs font-black leading-none tabular-nums whitespace-nowrap shrink-0 ${
                   pendingCostUI > 0
                     ? 'bg-amber-900/85 border-amber-300/70 text-amber-100'
                     : 'bg-amber-950/80 border-amber-400/40 text-amber-200'
@@ -12191,7 +12489,7 @@ export default function App() {
                   pendingCostUI,
                 )}
               </span>
-              <span className="px-1.5 py-0.5 rounded bg-slate-900/90 border border-slate-700 text-slate-300 text-[10px] sm:text-[11px] font-bold whitespace-nowrap flex items-center gap-1">
+              <span className="px-1.5 py-[2px] rounded bg-slate-900/90 border border-slate-700 text-slate-300 text-[10px] sm:text-[11px] font-bold leading-none tabular-nums whitespace-nowrap flex items-center gap-1 shrink-0">
                 <span>
                   {formatRecoveryLabel(
                     lang,
@@ -12216,36 +12514,40 @@ export default function App() {
                 <button
                   type="button"
                   onClick={resetAllNudges}
-                  className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-500 text-[10px] font-bold text-slate-100">
+                  className="px-1.5 py-[2px] rounded bg-slate-800 hover:bg-slate-700 border border-slate-500 text-[10px] leading-none font-bold text-slate-100 whitespace-nowrap shrink-0">
                   {txt.reset}
                 </button>
               )}
             </div>
-            <span className="text-[10px] sm:text-[11px] text-slate-400 font-bold whitespace-nowrap">
+            <span className="text-[10px] sm:text-[11px] text-slate-400 font-bold leading-none tabular-nums whitespace-nowrap shrink-0">
               {formatTurnLabel(lang, turnNumberUI)}
             </span>
           </div>
-          {renderGuidanceContent()}
+          <div
+            data-testid="night-guidance-slot"
+            className="w-full min-w-0 h-[40px] shrink-0 flex items-center overflow-hidden">
+            {renderGuidanceContent()}
+          </div>
         </div>
 
-        {/* ONE large golden thumb-friendly primary button */}
+        {/* ONE large golden thumb-friendly primary button — Fixed 48px Height */}
         <button
           type="button"
+          data-testid="night-primary-action"
           onClick={
             turnPhaseUI === 'READY_TO_SPIN' || isSpinningPhase
               ? triggerSpin
               : triggerIlluminate
           }
           disabled={isIlluminatingBusy}
-          style={{
-            marginBottom: 'env(safe-area-inset-bottom, 0px)',
-          }}
-          className={`w-full min-h-[44px] flex-1 max-h-[58px] rounded-2xl font-black text-base sm:text-lg tracking-wider shadow-lg flex items-center justify-center gap-2 transition-all ${
+          className={`w-full h-[48px] shrink-0 overflow-hidden rounded-2xl font-black text-base sm:text-lg tracking-wider tabular-nums whitespace-nowrap shadow-lg flex items-center justify-center gap-2 transition-colors ${
             isIlluminatingBusy
               ? 'bg-slate-800 text-amber-200/70 border border-amber-500/30'
               : 'bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 active:scale-[0.99] text-slate-950 border-2 border-amber-100'
           }`}>
-          {isSpinningPhase && <RotateCw size={18} className="animate-spin" />}
+          {isSpinningPhase && (
+            <RotateCw size={18} className="animate-spin shrink-0" />
+          )}
           <span>{primaryLabel}</span>
           {showKeyboardHints && !isIlluminatingBusy && (
             <span className="text-xs text-slate-800 font-bold hidden md:inline">
@@ -12257,7 +12559,7 @@ export default function App() {
     );
   };
 
-  // --- Full-Width Compact Bottom Bar for Landscape & PC ---
+  // --- Full-Width Compact Bottom Bar for Landscape & PC (Strictly Fixed Height Across All Phases) ---
   const renderLandscapeBottomBar = () => {
     const isIlluminatingBusy = turnPhaseUI === 'ILLUMINATING';
     const isSpinningPhase = turnPhaseUI === 'SPINNING';
@@ -12271,16 +12573,24 @@ export default function App() {
             : txt.shining;
 
     return (
-      <div className="w-full flex flex-row items-stretch gap-2 sm:gap-3">
-        {/* Left/Center: Springs, Recovery, Turn & Live Guidance */}
+      <div
+        data-testid="night-landscape-bottom-bar"
+        className={`w-full flex flex-row items-stretch gap-2 sm:gap-3 ${
+          isShortLandscape ? 'h-[62px]' : 'h-[76px]'
+        }`}>
+        {/* Left/Center: Springs, Recovery, Turn & Fixed-Height Live Guidance */}
         <div
-          className={`flex-1 min-w-0 rounded-xl bg-[#0d182b]/95 border border-amber-500/35 flex flex-col justify-center ${
-            isShortLandscape ? 'px-2.5 py-1 gap-0.5' : 'px-3 py-1.5 gap-1'
+          data-testid="night-guide-card"
+          className={`flex-1 h-full min-w-0 overflow-hidden rounded-xl bg-[#0d182b]/95 border border-amber-500/35 flex flex-col justify-between ${
+            isShortLandscape ? 'px-2.5 py-1' : 'px-3 py-1.5'
           }`}>
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <div
+            className={`${
+              isShortLandscape ? 'h-[20px]' : 'h-[24px]'
+            } shrink-0 flex items-center justify-between gap-1.5 flex-nowrap overflow-hidden`}>
+            <div className="flex items-center gap-1.5 min-w-0 flex-nowrap overflow-hidden">
               <span
-                className={`px-1.5 py-0.5 rounded border text-[11px] sm:text-xs font-black whitespace-nowrap ${
+                className={`px-1.5 py-[2px] rounded border text-[10.5px] sm:text-xs font-black leading-none tabular-nums whitespace-nowrap shrink-0 ${
                   pendingCostUI > 0
                     ? 'bg-amber-900/85 border-amber-300/70 text-amber-100'
                     : 'bg-amber-950/80 border-amber-400/40 text-amber-200'
@@ -12292,7 +12602,7 @@ export default function App() {
                   pendingCostUI,
                 )}
               </span>
-              <span className="px-1.5 py-0.5 rounded bg-slate-900/90 border border-slate-700 text-slate-300 text-[10px] sm:text-[11px] font-bold whitespace-nowrap flex items-center gap-1">
+              <span className="px-1.5 py-[2px] rounded bg-slate-900/90 border border-slate-700 text-slate-300 text-[10px] sm:text-[11px] font-bold leading-none tabular-nums whitespace-nowrap flex items-center gap-1 shrink-0">
                 <span>
                   {formatRecoveryLabel(
                     lang,
@@ -12317,37 +12627,42 @@ export default function App() {
                 <button
                   type="button"
                   onClick={resetAllNudges}
-                  className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-500 text-[10px] font-bold text-slate-100">
+                  className="px-2 py-[2px] rounded bg-slate-800 hover:bg-slate-700 border border-slate-500 text-[10px] leading-none font-bold text-slate-100 whitespace-nowrap shrink-0">
                   {txt.reset}
                 </button>
               )}
             </div>
-            <span className="text-[10px] sm:text-[11px] text-slate-400 font-bold whitespace-nowrap">
+            <span className="text-[10px] sm:text-[11px] text-slate-400 font-bold leading-none tabular-nums whitespace-nowrap shrink-0">
               {formatTurnLabel(lang, turnNumberUI)}
             </span>
           </div>
-          <div className={isShortLandscape ? 'truncate [&>p]:truncate' : ''}>
+          <div
+            data-testid="night-guidance-slot"
+            className={`w-full min-w-0 shrink-0 flex items-center overflow-hidden ${
+              isShortLandscape ? 'h-[30px]' : 'h-[36px]'
+            }`}>
             {renderGuidanceContent()}
           </div>
         </div>
 
-        {/* Right: Single Prominent Golden Primary Action Button */}
+        {/* Right: Single Prominent Golden Primary Action Button — Fixed Row Height */}
         <button
           type="button"
+          data-testid="night-primary-action"
           onClick={
             turnPhaseUI === 'READY_TO_SPIN' || isSpinningPhase
               ? triggerSpin
               : triggerIlluminate
           }
           disabled={isIlluminatingBusy}
-          className={`shrink-0 w-[164px] sm:w-[220px] lg:w-[260px] ${
-            isShortLandscape ? 'min-h-[44px]' : 'min-h-[48px]'
-          } px-3 rounded-2xl font-black text-sm sm:text-base lg:text-lg tracking-wider shadow-lg flex items-center justify-center gap-2 transition-all ${
+          className={`shrink-0 h-full w-[164px] sm:w-[220px] lg:w-[260px] overflow-hidden px-3 rounded-2xl font-black text-sm sm:text-base lg:text-lg tracking-wider tabular-nums whitespace-nowrap shadow-lg flex items-center justify-center gap-2 transition-colors ${
             isIlluminatingBusy
               ? 'bg-slate-800 text-amber-200/70 border border-amber-500/30'
               : 'bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 active:scale-[0.99] text-slate-950 border-2 border-amber-100'
           }`}>
-          {isSpinningPhase && <RotateCw size={18} className="animate-spin" />}
+          {isSpinningPhase && (
+            <RotateCw size={18} className="animate-spin shrink-0" />
+          )}
           <span>{primaryLabel}</span>
           {showKeyboardHints && !isIlluminatingBusy && (
             <span className="text-xs text-slate-800 font-bold hidden md:inline">
@@ -12585,12 +12900,12 @@ export default function App() {
       {assetsReady && (
         <div className="flex-1 w-full min-h-0 relative flex flex-col bg-[#08101c]">
           {isPortrait ? (
-            /* Portrait (390x844): Zero vertical scroll 4-zone vertical stack */
+            /* Portrait (390x844): Zero vertical scroll 4-zone vertical stack with fixed-height bottom control zone */
             <div className="flex-1 w-full min-h-0 flex flex-col">
               {/* Zone 2: Lighthouse & 3 Sea Lanes */}
               <div
                 ref={seaWrapRef}
-                className="flex-[35] min-h-0 min-w-0 w-full relative overflow-hidden">
+                className="flex-[46] min-h-0 min-w-0 w-full relative overflow-hidden">
                 <canvas
                   ref={canvasRef}
                   width={seaSize.w}
@@ -12621,55 +12936,19 @@ export default function App() {
                   className="absolute top-1.5 z-[6] pointer-events-none px-2 py-[2px] rounded-full bg-[#0b182c]/90 border border-[#c99b43]/40 text-slate-200/95 font-sans text-[11px] leading-tight font-bold tabular-nums shadow-sm whitespace-nowrap">
                   {formatBoatsLeft(lang, remainingBoatsUI)}
                 </div>
-                {convoyIntroBannerUI && (
-                  <button
-                    type="button"
-                    data-testid="convoy-intro-banner"
-                    onClick={() => setConvoyIntroBannerUI(false)}
-                    style={{maxWidth: `calc(100% - ${seaLayout.lighthouseW + 96}px)`}}
-                    className="absolute top-1.5 right-2 z-[7] px-2.5 py-1 rounded-xl bg-[#0b182c]/95 border border-amber-300/80 text-amber-100 font-sans text-[10px] font-bold leading-tight text-left shadow-md flex items-center gap-1.5">
-                    <span>{txt.convoyIntroBanner}</span>
-                    <span aria-hidden="true" className="text-amber-300 font-black shrink-0">×</span>
-                  </button>
-                )}
-                {twinIntroBannerUI && !convoyIntroBannerUI && (
-                  <button
-                    type="button"
-                    data-testid="twin-intro-banner"
-                    onClick={() => setTwinIntroBannerUI(false)}
-                    className="absolute top-1.5 right-2 z-[7] max-w-[calc(100%-150px)] px-2.5 py-0.5 rounded-full bg-[#0b182c]/95 border border-amber-300/80 text-amber-100 font-sans text-[10px] font-bold shadow-md flex items-center gap-1.5 truncate">
-                    <span className="truncate">{txt.twinIntroBanner}</span>
-                    <span aria-hidden="true" className="text-amber-300 font-black shrink-0">×</span>
-                  </button>
-                )}
-                {fogIntroBannerUI && !twinIntroBannerUI && !convoyIntroBannerUI && (
-                  <button
-                    type="button"
-                    data-testid="fog-intro-banner"
-                    onClick={() => setFogIntroBannerUI(false)}
-                    style={{maxWidth: `calc(100% - ${seaLayout.lighthouseW + 96}px)`}}
-                    className="absolute top-1.5 right-2 z-[7] px-2.5 py-1 rounded-xl bg-[#0b182c]/95 border border-sky-300/80 text-sky-100 font-sans text-[10px] font-bold leading-tight text-left shadow-md flex items-center gap-1.5">
-                    <span>{txt.fogIntroBanner}</span>
-                    <span aria-hidden="true" className="text-sky-300 font-black shrink-0">×</span>
-                  </button>
-                )}
-                {fourthReelNoticeUI && (
-                  <div
-                    role="status"
-                    data-testid="fourth-reel-notice"
-                    className="absolute bottom-1.5 left-1/2 -translate-x-1/2 z-[7] pointer-events-none px-2.5 py-0.5 rounded-full bg-amber-400/95 border border-yellow-100 text-slate-950 text-[10px] font-black shadow-lg whitespace-nowrap max-w-[92%] truncate">
-                    {txt.fourthReelAddedNotice}
-                  </div>
-                )}
               </div>
 
               {/* Zone 3: Reel Machine Panel */}
-              <div className="flex-[41] min-h-0 w-full px-2 pt-1.5 pb-1">
+              <div className="flex-[54] min-h-0 w-full px-2 pt-1.5 pb-1">
                 {renderReelMachinePanel()}
               </div>
 
-              {/* Zone 4: Clockwork & Primary Action */}
-              <div className="flex-[19] min-h-0 w-full px-2 pb-2 pt-0.5">
+              {/* Zone 4: Clockwork & Primary Action — Strictly Fixed Height Across All Phases */}
+              <div
+                className="shrink-0 w-full px-2 pt-0.5"
+                style={{
+                  paddingBottom: 'calc(8px + env(safe-area-inset-bottom, 0px))',
+                }}>
                 {renderClockworkAndAction()}
               </div>
             </div>
@@ -12726,46 +13005,6 @@ export default function App() {
                       className="absolute top-1 sm:top-2 z-[6] pointer-events-none px-2 sm:px-2.5 py-[2px] rounded-full bg-[#0b182c]/90 border border-[#c99b43]/40 text-slate-200/95 font-sans text-[10.5px] sm:text-xs leading-tight font-bold tabular-nums shadow-sm whitespace-nowrap">
                       {formatBoatsLeft(lang, remainingBoatsUI)}
                     </div>
-                    {convoyIntroBannerUI && (
-                      <button
-                        type="button"
-                        data-testid="convoy-intro-banner"
-                        onClick={() => setConvoyIntroBannerUI(false)}
-                        style={{maxWidth: `calc(100% - ${seaLayout.lighthouseW + 104}px)`}}
-                        className="absolute top-1 sm:top-2 right-2 z-[7] px-2.5 py-1 rounded-xl bg-[#0b182c]/95 border border-amber-300/80 text-amber-100 font-sans text-[10.5px] sm:text-xs font-bold leading-tight text-left shadow-md flex items-center gap-1.5">
-                        <span>{txt.convoyIntroBanner}</span>
-                        <span aria-hidden="true" className="text-amber-300 font-black shrink-0">×</span>
-                      </button>
-                    )}
-                    {twinIntroBannerUI && !convoyIntroBannerUI && (
-                      <button
-                        type="button"
-                        data-testid="twin-intro-banner"
-                        onClick={() => setTwinIntroBannerUI(false)}
-                        className="absolute top-1 sm:top-2 right-2 z-[7] max-w-[calc(100%-160px)] px-2.5 py-0.5 rounded-full bg-[#0b182c]/95 border border-amber-300/80 text-amber-100 font-sans text-[10.5px] sm:text-xs font-bold shadow-md flex items-center gap-1.5 truncate">
-                        <span className="truncate">{txt.twinIntroBanner}</span>
-                        <span aria-hidden="true" className="text-amber-300 font-black shrink-0">×</span>
-                      </button>
-                    )}
-                    {fogIntroBannerUI && !twinIntroBannerUI && !convoyIntroBannerUI && (
-                      <button
-                        type="button"
-                        data-testid="fog-intro-banner"
-                        onClick={() => setFogIntroBannerUI(false)}
-                        style={{maxWidth: `calc(100% - ${seaLayout.lighthouseW + 104}px)`}}
-                        className="absolute top-1 sm:top-2 right-2 z-[7] px-2.5 py-1 rounded-xl bg-[#0b182c]/95 border border-sky-300/80 text-sky-100 font-sans text-[10.5px] sm:text-xs font-bold leading-tight text-left shadow-md flex items-center gap-1.5">
-                        <span>{txt.fogIntroBanner}</span>
-                        <span aria-hidden="true" className="text-sky-300 font-black shrink-0">×</span>
-                      </button>
-                    )}
-                    {fourthReelNoticeUI && (
-                      <div
-                        role="status"
-                        data-testid="fourth-reel-notice"
-                        className="absolute bottom-2 left-1/2 -translate-x-1/2 z-[7] pointer-events-none px-3 py-1 rounded-full bg-amber-400/95 border border-yellow-100 text-slate-950 text-xs font-black shadow-lg whitespace-nowrap max-w-[85%] truncate">
-                        {txt.fourthReelAddedNotice}
-                      </div>
-                    )}
                   </div>
                 </div>
               </div>
@@ -12842,9 +13081,20 @@ export default function App() {
               const renderWorkshopGuidanceBar = () => {
                 let toneClass =
                   'bg-[#0f1c30]/95 border-[#c99b43]/45 text-amber-100';
-                let message: string = txt.workshopIdlePrompt;
+                let message: string =
+                  workshopModeUI !== 'retry' && lastNightSummaryUI !== null
+                    ? formatWorkshopIdleLastNightLine(
+                        lang,
+                        lastNightSummaryUI.rescued,
+                        lastNightSummaryUI.stranded,
+                      )
+                    : txt.workshopIdlePrompt;
                 let actionLabel: string | null = null;
                 let onAction: (() => void) | null = null;
+                let expandablePart: {
+                  partId: OpticalPartId;
+                  emberValue: number;
+                } | null = null;
                 let testId = 'workshop-guidance-bar';
 
                 if (workshopFeedbackUI) {
@@ -12857,7 +13107,7 @@ export default function App() {
                     actionLabel = txt.cancelShort;
                     onAction = handleWorkshopCancelShopSelection;
                   } else {
-                    actionLabel = '×';
+                    actionLabel = '✕';
                     onAction = () => setWorkshopFeedbackUI(null);
                   }
                   testId = 'workshop-feedback-banner';
@@ -12894,6 +13144,10 @@ export default function App() {
                       pendingEval.actualPrice,
                       false,
                     );
+                    expandablePart = {
+                      partId: pendingEval.afterPartType,
+                      emberValue: 1,
+                    };
                   } else if (
                     pendingEval &&
                     pendingEval.canPlace &&
@@ -12908,22 +13162,24 @@ export default function App() {
                       pendingEval.actualPrice,
                       false,
                     );
+                    expandablePart = {
+                      partId: activeShopItem.partType,
+                      emberValue: 1,
+                    };
                   } else {
-                    const newPlacementPrice = getNewPlacementPrice(
-                      activeShopItem.partType,
-                      reelsUI,
-                    );
-                    const upgradeOnly = coinsUI < newPlacementPrice;
                     toneClass =
                       'bg-[#10243d]/95 border-sky-400/80 text-sky-100';
-                    message = formatWorkshopSelectedShort(
+                    message = formatCompactPartLine(
                       lang,
                       activeShopItem.partType,
-                      newPlacementPrice,
-                      upgradeOnly,
+                      1,
                     );
+                    expandablePart = {
+                      partId: activeShopItem.partType,
+                      emberValue: 1,
+                    };
                   }
-                  actionLabel = txt.cancelShort;
+                  actionLabel = '✕';
                   onAction = handleWorkshopCancelShopSelection;
                   testId = 'workshop-install-banner';
                 } else if (activeWorkshopToolUI === 'remove') {
@@ -12933,10 +13189,7 @@ export default function App() {
                   actionLabel = txt.cancelShort;
                   onAction = handleWorkshopCancelShopSelection;
                   testId = 'workshop-tool-banner';
-                } else if (
-                  activeWorkshopToolUI === 'swap' ||
-                  selectedPartPick?.source === 'reel'
-                ) {
+                } else if (activeWorkshopToolUI === 'swap') {
                   toneClass =
                     'bg-amber-950/95 border-amber-300/85 text-amber-100';
                   message =
@@ -12947,37 +13200,61 @@ export default function App() {
                   onAction = handleWorkshopCancelShopSelection;
                   testId = 'workshop-tool-banner';
                 } else if (inspectedPartUI) {
-                  const pName = formatPartDisplayName(
-                    lang,
-                    inspectedPartUI.partId,
-                    inspectedPartUI.emberValue,
-                  );
-                  const pDesc = formatPartDescription(
-                    lang,
-                    inspectedPartUI.partId,
-                    inspectedPartUI.emberValue,
-                  );
                   toneClass =
-                    'bg-[#102038]/95 border-cyan-500/55 text-slate-100';
-                  message = `${pName}｜${pDesc}`;
-                  actionLabel = '×';
-                  onAction = () => setInspectedPartUI(null);
+                    'bg-[#102038]/95 border-cyan-500/60 text-slate-100';
+                  message = formatCompactPartLine(
+                    lang,
+                    inspectedPartUI.partId,
+                    inspectedPartUI.emberValue,
+                  );
+                  expandablePart = {
+                    partId: inspectedPartUI.partId,
+                    emberValue: inspectedPartUI.emberValue,
+                  };
+                  actionLabel = '✕';
+                  onAction = () => {
+                    setInspectedPartUI(null);
+                    setSelectedPartPick(null);
+                  };
                 }
 
                 return (
                   <div
                     data-testid={testId}
                     className={`${
-                      isLandscapeCompact ? 'h-[30px]' : 'h-[32px]'
-                    } shrink-0 rounded-xl border px-2.5 flex items-center justify-between gap-2 overflow-hidden transition-colors ${toneClass}`}>
-                    <span className="min-w-0 flex-1 font-sans text-[11px] sm:text-xs font-bold leading-tight truncate">
-                      {message}
-                    </span>
+                      isLandscapeCompact
+                        ? 'min-h-[30px] max-h-[34px]'
+                        : 'min-h-[34px] max-h-[40px]'
+                    } shrink-0 rounded-xl border px-2 flex items-center justify-between gap-1.5 overflow-hidden transition-colors ${toneClass}`}>
+                    {expandablePart ? (
+                      <button
+                        type="button"
+                        data-testid="workshop-part-expand-btn"
+                        onClick={() => {
+                          gameAudio.playCrispClick();
+                          setExpandedPartDetailUI(expandablePart);
+                        }}
+                        className="min-w-0 flex-1 text-left flex items-center gap-1 py-0.5 active:opacity-80">
+                        <Info
+                          size={12}
+                          className="shrink-0 text-sky-300 opacity-90"
+                        />
+                        <span className="min-w-0 flex-1 font-sans text-[10.5px] sm:text-xs font-bold leading-tight line-clamp-2">
+                          {message}
+                        </span>
+                      </button>
+                    ) : (
+                      <span className="min-w-0 flex-1 font-sans text-[10.5px] sm:text-xs font-bold leading-tight line-clamp-2">
+                        {message}
+                      </span>
+                    )}
                     {actionLabel && onAction && (
                       <button
                         type="button"
+                        data-testid="workshop-guidance-close"
+                        aria-label={txt.close}
                         onClick={onAction}
-                        className="shrink-0 h-[22px] px-2 rounded-md bg-slate-800/95 hover:bg-slate-700 border border-slate-500 font-sans text-[10px] sm:text-[11px] font-bold text-slate-100 flex items-center justify-center whitespace-nowrap">
+                        className="shrink-0 h-[22px] min-w-[24px] px-1.5 rounded-md bg-slate-800/95 hover:bg-slate-700 border border-slate-500 font-sans text-[10px] sm:text-[11px] font-bold text-slate-100 flex items-center justify-center whitespace-nowrap">
                         {actionLabel}
                       </button>
                     )}
@@ -13701,12 +13978,15 @@ export default function App() {
                               nextVisRow !== -1 &&
                               nextVisRow === (visRow + 1) % NUM_ROWS;
 
+                            const isPendingConfirmTarget =
+                              pendingShopReplaceUI?.col === col &&
+                              pendingShopReplaceUI?.slot === slotIdx &&
+                              activeShopItem !== null;
                             const isPicked =
                               (selectedPartPick?.source === 'reel' &&
                                 selectedPartPick.col === col &&
                                 selectedPartPick.slot === slotIdx) ||
-                              (pendingShopReplaceUI?.col === col &&
-                                pendingShopReplaceUI?.slot === slotIdx);
+                              isPendingConfirmTarget;
                             const evalRes = activeShopItem
                               ? evaluatePartPlacement({
                                   source: 'workshop',
@@ -13717,6 +13997,24 @@ export default function App() {
                                   coins: coinsUI,
                                 })
                               : null;
+                            const pendingTransitionText =
+                              isPendingConfirmTarget && evalRes?.canPlace
+                                ? evalRes.actionType === 'upgrade'
+                                  ? evalRes.beforePartType === 'flame1'
+                                    ? '+1 → +2'
+                                    : evalRes.beforePartType === 'flame2'
+                                      ? '+2 → +3'
+                                      : evalRes.beforePartType === 'lens2'
+                                        ? '×2 → ×3'
+                                        : evalRes.beforePartType === 'lens3'
+                                          ? '×3 → ×4'
+                                          : evalRes.upgradeBadge ??
+                                            txt.pendingSlotConfirmBadge
+                                  : evalRes.beforePartType === 'ember' &&
+                                      activeShopItem?.partType === 'ember'
+                                    ? `+${evalRes.beforeEmberValue ?? emberVal} → +1`
+                                    : txt.pendingSlotConfirmBadge
+                                : null;
                             const swapBlocked =
                               !activeShopItem &&
                               selectedPartPick?.source === 'reel' &&
@@ -13827,40 +14125,56 @@ export default function App() {
                                     isVisible ? visRow : undefined
                                   }
                                   data-selected={isPicked ? 'true' : undefined}
+                                  data-pending-confirm={
+                                    pendingTransitionText ? 'true' : undefined
+                                  }
                                   aria-pressed={isPicked}
                                   aria-label={`${slotIdx + 1}: ${formatPartDisplayName(lang, partId, emberVal)}`}
                                   onClick={() =>
                                     handleWorkshopSelectReelSlot(col, slotIdx)
                                   }
                                   style={{
-                                    backgroundColor: '#0f1c30',
+                                    backgroundColor: pendingTransitionText
+                                      ? '#1a1a10'
+                                      : '#0f1c30',
                                   }}
                                   className={`relative w-full h-full min-h-0 overflow-hidden p-0.5 rounded-lg flex items-center justify-center transition-all opacity-100 ${
                                     isFlashing ? 'animate-slot-flash' : ''
                                   } ${
-                                    isPicked
-                                      ? 'border-2 border-[#fef08a] ring-2 ring-amber-200/85 shadow-[0_0_12px_rgba(254,240,138,0.65)] z-10'
-                                      : isRemoveLocked
-                                        ? 'border border-slate-700/60 opacity-65'
-                                        : isMaxTierSlot ||
-                                            isReelCapSlot ||
-                                            isSamePartSlot
-                                          ? 'border border-rose-400/75 opacity-80'
-                                          : isUpgradePreview
-                                            ? 'border border-emerald-300/85'
-                                            : isUpgradeInsufficient
-                                              ? 'border border-amber-400/60'
-                                              : isColPulsing && isVisible
-                                                ? 'border border-[#e7c578]/80'
-                                                : 'border border-[#1f3554] hover:border-[#c99b43]/75'
+                                    pendingTransitionText
+                                      ? 'border-2 border-dashed border-amber-300 animate-pending-slot z-10'
+                                      : isPicked
+                                        ? 'border-2 border-[#fef08a] ring-2 ring-amber-200/85 shadow-[0_0_12px_rgba(254,240,138,0.65)] z-10'
+                                        : isRemoveLocked
+                                          ? 'border border-slate-700/60 opacity-65'
+                                          : isMaxTierSlot ||
+                                              isReelCapSlot ||
+                                              isSamePartSlot
+                                            ? 'border border-rose-400/75 opacity-80'
+                                            : isUpgradePreview
+                                              ? 'border border-emerald-300/85'
+                                              : isUpgradeInsufficient
+                                                ? 'border border-amber-400/60'
+                                                : isColPulsing && isVisible
+                                                  ? 'border border-[#e7c578]/80'
+                                                  : 'border border-[#1f3554] hover:border-[#c99b43]/75'
                                   }`}>
                                   <OpticalPartIcon
                                     partId={partId}
                                     emberValue={emberVal}
                                     lang={lang}
-                                    className="w-full h-full max-h-[46px] sm:max-h-[52px]"
+                                    className={`w-full h-full max-h-[46px] sm:max-h-[52px] ${
+                                      pendingTransitionText ? 'opacity-35' : ''
+                                    }`}
                                   />
-                                  {evalRes
+                                  {pendingTransitionText && (
+                                    <span
+                                      data-testid={`pending-confirm-label-${col}-${slotIdx}`}
+                                      className="pointer-events-none absolute inset-x-0.5 top-1/2 -translate-y-1/2 z-[7] px-1 py-0.5 rounded-md bg-slate-950/95 border border-amber-300 text-amber-200 font-sans text-[10px] sm:text-[11px] font-black leading-none text-center tabular-nums shadow-[0_2px_8px_rgba(0,0,0,0.85)] whitespace-nowrap">
+                                      {pendingTransitionText}
+                                    </span>
+                                  )}
+                                  {evalRes && !pendingTransitionText
                                     ? (() => {
                                         let badgeText = '';
                                         let badgeClass = '';
@@ -13940,7 +14254,7 @@ export default function App() {
                   disabled={isNextNightComingSoon}
                   data-testid="workshop-set-sail"
                   data-coming-soon={isNextNightComingSoon ? 'true' : undefined}
-                  onClick={handleWorkshopLaunchNextNight}
+                  onClick={handleWorkshopRequestDeparture}
                   style={{
                     marginBottom: 'env(safe-area-inset-bottom, 0px)',
                   }}
@@ -13980,27 +14294,6 @@ export default function App() {
                     alt=""
                     className="fixed inset-0 w-full h-full object-cover opacity-[0.12] pointer-events-none select-none"
                   />
-
-                  {/* Transient Auto-Dismissing Entry Rescue Toast (0px layout footprint) */}
-                  {workshopToastVisible && lastNightSummaryUI && (
-                    <button
-                      type="button"
-                      data-testid="workshop-entry-toast"
-                      onClick={() => setWorkshopToastVisible(false)}
-                      className="absolute top-2 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-[#0f1c30]/95 border border-amber-300/80 text-amber-100 font-sans text-xs font-bold shadow-[0_4px_16px_rgba(0,0,0,0.7)] flex items-center gap-1.5 whitespace-nowrap">
-                      <Sparkles
-                        size={13}
-                        className="text-amber-300 shrink-0"
-                      />
-                      <span>
-                        {formatWorkshopEntryRescueToast(
-                          lang,
-                          lastNightSummaryUI.rescued,
-                          lastNightSummaryUI.stranded,
-                        )}
-                      </span>
-                    </button>
-                  )}
 
                   {isWideWorkshop ? (
                     /* Wide Desktop (1280x800+): Left Reel Board + Right Shop/Tools/Set Sail */
@@ -14164,6 +14457,141 @@ export default function App() {
                         </div>
                       );
                     })()}
+
+                  {/* Pending-Confirmation Guard Modal on Set Sail / Retry */}
+                  {pendingSailConfirmOpenUI && (
+                    <div
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label={txt.pendingSailModalTitle}
+                      data-playground-modal="true"
+                      data-testid="pending-sail-confirm-modal"
+                      onClick={() => {
+                        gameAudio.playCrispClick();
+                        setPendingSailConfirmOpenUI(false);
+                      }}
+                      className="fixed inset-0 z-40 bg-black/75 backdrop-blur-[1px] overflow-y-auto touch-auto">
+                      <div className="min-h-full flex flex-col items-center p-4">
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="m-auto w-full max-w-sm max-h-[calc(100dvh-16px)] overflow-y-auto rounded-2xl bg-[#0d192c] border-2 border-amber-400/85 p-4 [@media(max-height:450px)]:p-3 flex flex-col gap-3 [@media(max-height:450px)]:gap-2 shadow-2xl">
+                          <h3 className="text-base sm:text-lg font-extrabold text-amber-200 text-center">
+                            {txt.pendingSailModalTitle}
+                          </h3>
+                          <p className="font-sans text-xs sm:text-sm text-slate-200 leading-snug text-center">
+                            {txt.pendingSailModalDesc}
+                          </p>
+                          <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              autoFocus
+                              data-testid="pending-sail-back"
+                              onClick={() => {
+                                gameAudio.playCrispClick();
+                                setPendingSailConfirmOpenUI(false);
+                              }}
+                              className="w-full min-h-[46px] px-4 py-2 rounded-xl bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-slate-950 font-sans font-black text-sm shadow">
+                              {txt.backToWorkshop}
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="pending-sail-proceed"
+                              onClick={() => {
+                                setPendingSailConfirmOpenUI(false);
+                                setSelectedShopItemIdUI(null);
+                                setPendingShopReplaceUI(null);
+                                handleWorkshopLaunchNextNight();
+                              }}
+                              className="w-full min-h-[46px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-500 text-slate-100 font-sans font-bold text-sm">
+                              {workshopModeUI === 'retry'
+                                ? txt.retryWithoutUpgrading
+                                : txt.sailWithoutUpgrading}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Tap-to-Expand Full Workshop Part Details Popover */}
+                  {expandedPartDetailUI && (
+                    <div
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label={txt.partDetailsModalTitle}
+                      data-playground-modal="true"
+                      data-testid="workshop-part-detail-popover"
+                      onClick={() => {
+                        gameAudio.playCrispClick();
+                        setExpandedPartDetailUI(null);
+                      }}
+                      className="fixed inset-0 z-40 bg-black/70 backdrop-blur-[1px] overflow-y-auto touch-auto">
+                      <div className="min-h-full flex flex-col items-center p-4">
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="m-auto w-full max-w-sm max-h-[calc(100dvh-16px)] overflow-y-auto rounded-2xl bg-[#0d192c] border-2 border-sky-400/80 p-4 [@media(max-height:450px)]:p-3 flex flex-col gap-2.5 shadow-2xl">
+                          <div className="flex items-center justify-between gap-2 border-b border-sky-500/35 pb-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="w-9 h-9 shrink-0 rounded-lg bg-[#091220] border border-amber-400/50 p-1 flex items-center justify-center">
+                                <OpticalPartIcon
+                                  partId={expandedPartDetailUI.partId}
+                                  emberValue={expandedPartDetailUI.emberValue}
+                                  lang={lang}
+                                  className="w-full h-full"
+                                />
+                              </span>
+                              <h3 className="text-base sm:text-lg font-extrabold text-amber-200 truncate">
+                                {formatPartDisplayName(
+                                  lang,
+                                  expandedPartDetailUI.partId,
+                                  expandedPartDetailUI.emberValue,
+                                )}
+                              </h3>
+                            </div>
+                            <button
+                              type="button"
+                              data-testid="workshop-part-detail-close-x"
+                              aria-label={txt.close}
+                              onClick={() => {
+                                gameAudio.playCrispClick();
+                                setExpandedPartDetailUI(null);
+                              }}
+                              className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-amber-100 flex items-center justify-center shrink-0">
+                              <X size={16} />
+                            </button>
+                          </div>
+
+                          <div className="rounded-xl bg-[#091220] border border-amber-400/40 px-3 py-2 font-sans text-xs font-bold text-amber-100 leading-snug">
+                            {formatCompactPartLine(
+                              lang,
+                              expandedPartDetailUI.partId,
+                              expandedPartDetailUI.emberValue,
+                            )}
+                          </div>
+
+                          <p className="font-sans text-xs sm:text-[13px] text-slate-200 leading-relaxed">
+                            {formatFullPartDetails(
+                              lang,
+                              expandedPartDetailUI.partId,
+                              expandedPartDetailUI.emberValue,
+                            )}
+                          </p>
+
+                          <button
+                            type="button"
+                            autoFocus
+                            data-testid="workshop-part-detail-close"
+                            onClick={() => {
+                              gameAudio.playCrispClick();
+                              setExpandedPartDetailUI(null);
+                            }}
+                            className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-sans font-black text-sm">
+                            {txt.close}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })()}
@@ -14576,7 +15004,7 @@ export default function App() {
                 </button>
               </div>
 
-              <h1 className="text-2xl sm:text-3xl [@media(max-height:450px)]:text-2xl leading-tight font-extrabold text-amber-200 text-center tracking-wider">
+              <h1 className="w-full max-w-full text-2xl sm:text-3xl [@media(max-height:450px)]:text-2xl leading-tight font-extrabold text-amber-200 text-center tracking-wider">
                 {txt.gameTitle}
               </h1>
               <p className="text-sm sm:text-base text-slate-200 text-center line-clamp-2">

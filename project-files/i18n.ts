@@ -9,6 +9,8 @@ import {
   BoatKind,
   GameMode,
   KeeperTitleKey,
+  LaneAllocationStep,
+  LaneIndex,
   MetaProgression,
   NightRecord,
   OpticalPartFamily,
@@ -199,76 +201,73 @@ export const PART_TRANSLATIONS: Record<
       name: '素通しガラス',
       shortLabel: '素通し',
       shopLabel: '素通し',
-      description: '光をそのまま真っ直ぐ通す。',
+      description: '光をそのまま直進させる。',
     },
     flame1: {
       name: '炎 +1',
       shortLabel: '炎 +1',
       shopLabel: '炎',
-      description: '入った光に +1 する（入力0でも光1を生む）。',
+      description: '入力0でも＋1光を加える。',
     },
     flame2: {
       name: '強火 +2',
       shortLabel: '強火 +2',
       shopLabel: '強火',
-      description: '入った光に +2 する（入力0でも光2を生む）。',
+      description: '入力0でも＋2光を加える。',
     },
     flame3: {
       name: '炎 +3',
       shortLabel: '炎 +3',
       shopLabel: '極炎',
-      description: '入った光に +3 する（入力0でも光3を生む）。',
+      description: '入力0でも＋3光を加える。',
     },
     ember: {
       name: '種火 +1',
       shortLabel: '種火 +1',
       shopLabel: '種火',
-      description:
-        '入った光に +n する（入力0でも光nを生む）。照射確定時に入力≧nなら+1成長（最大+9）。',
+      description: '入力0でも＋1。照射のたびに＋1成長。',
     },
     lens2: {
       name: 'レンズ ×2',
       shortLabel: 'レンズ ×2',
       shopLabel: 'レンズ',
-      description: '入った光の強さを 2倍 に増幅する（入力0なら0）。',
+      description: '入った光を2倍（入力0は0）。',
     },
     lens3: {
       name: '大レンズ ×3',
       shortLabel: '大レンズ ×3',
       shopLabel: '大レンズ',
-      description: '入った光の強さを 3倍 に劇的に増幅する（入力0なら0）。',
+      description: '入った光を3倍（入力0は0）。',
     },
     lens4: {
-      name: 'レンズ ×4',
-      shortLabel: 'レンズ ×4',
+      name: '極レンズ ×4',
+      shortLabel: '極レンズ ×4',
       shopLabel: '極レンズ',
-      description: '入った光の強さを 4倍 に極大増幅する（入力0なら0）。',
+      description: '入った光を4倍（入力0は0）。',
     },
     mirrorUp: {
       name: '上向き鏡',
       shortLabel: '鏡 ↑',
       shopLabel: '鏡↑',
-      description: '次の列の上段へ光を曲げる（上端では直進）。',
+      description: '1段上へ曲げる。上段では直進。',
     },
     mirrorDown: {
       name: '下向き鏡',
       shortLabel: '鏡 ↓',
       shopLabel: '鏡↓',
-      description: '次の列の下段へ光を曲げる（下端では直進）。',
+      description: '1段下へ曲げる。下段では直進。',
     },
     prism: {
       name: 'プリズム',
       shortLabel: 'プリズム',
       shopLabel: 'プリズム',
-      description:
-        '入った光を直進させつつ隣接する段へも同じ強さで分配する（入力0なら0）。',
+      description: '入力光を隣接段へも全量分配。',
     },
     collector: {
       name: '集光器',
       shortLabel: '集光器',
       shopLabel: '集光器',
-      description:
-        '上下の隣接する段の入力光を自段に集め（元の段は0）、floor(合計×1.5)を出力する。',
+      description: '隣接段の光を集めfloor(×1.5)。',
     },
   },
   en: {
@@ -276,32 +275,31 @@ export const PART_TRANSLATIONS: Record<
       name: 'Clear Glass',
       shortLabel: 'Clear Glass',
       shopLabel: 'Glass',
-      description: 'Lets incoming light pass straight through unchanged.',
+      description: 'Passes light straight through.',
     },
     flame1: {
       name: 'Flame +1',
       shortLabel: 'Flame +1',
       shopLabel: 'Flame',
-      description: 'Adds +1 to incoming light (creates 1 light even from 0).',
+      description: 'Adds +1 light, even from zero.',
     },
     flame2: {
       name: 'Blaze +2',
       shortLabel: 'Blaze +2',
       shopLabel: 'Blaze',
-      description: 'Adds +2 to incoming light (creates 2 light even from 0).',
+      description: 'Adds +2 light, even from zero.',
     },
     flame3: {
       name: 'Flame +3',
       shortLabel: 'Flame +3',
       shopLabel: 'Inferno',
-      description: 'Adds +3 to incoming light (creates 3 light even from 0).',
+      description: 'Adds +3 light, even from zero.',
     },
     ember: {
       name: 'Ember +1',
       shortLabel: 'Ember +1',
       shopLabel: 'Ember',
-      description:
-        'Adds +n to incoming light (creates n even from 0). On Shine, grows +1 if input ≥ n (max +9).',
+      description: 'Adds +1 light, even from zero.',
     },
     lens2: {
       name: 'Lens ×2',
@@ -325,28 +323,25 @@ export const PART_TRANSLATIONS: Record<
       name: 'Up Mirror',
       shortLabel: 'Up Mirror',
       shopLabel: 'Mirror↑',
-      description: 'Bends light one lane up on the next column (straight at top).',
+      description: 'Bends up. Goes straight in the top lane.',
     },
     mirrorDown: {
       name: 'Down Mirror',
       shortLabel: 'Down Mirror',
       shopLabel: 'Mirror↓',
-      description:
-        'Bends light one lane down on the next column (straight at bottom).',
+      description: 'Bends down. Goes straight in the bottom lane.',
     },
     prism: {
       name: 'Prism',
       shortLabel: 'Prism',
       shopLabel: 'Prism',
-      description:
-        'Sends the full incoming light straight ahead and to adjacent lanes (0 stays 0).',
+      description: 'Sends full light to all adjacent lanes.',
     },
     collector: {
       name: 'Collector',
       shortLabel: 'Collector',
       shopLabel: 'Collector',
-      description:
-        'Gathers light from adjacent upper/lower rows into its own row (setting donors to 0) and outputs floor(input × 1.5).',
+      description: 'Gathers adjacent lanes, outputs floor(×1.5).',
     },
   },
 };
@@ -831,6 +826,15 @@ export const UI_TEXT = {
       '下の棚から3つの候補のうち1つを選んで仮置きしてから出航してください。',
     workshopFourthReelNotice:
       '第5夜へ出航時に4本目のリールが無料追加されます',
+    pendingSailModalTitle: '強化が確定していません',
+    pendingSailModalDesc:
+      '確認待ちの部品・強化があります。確定せずに出航すると、この操作は取り消されます（貨幣は消費されません）。',
+    sailWithoutUpgrading: '強化せず出航',
+    retryWithoutUpgrading: '強化せず再挑戦',
+    backToWorkshop: '工房に戻る',
+    partDetailsLabel: '詳細',
+    partDetailsModalTitle: '部品の詳しい説明',
+    pendingSlotConfirmBadge: '確認',
     allBoatsSafe: '★ 全隻帰港',
     readyForRescue: '帰港OK!',
     rescuedCanvas: '帰港！',
@@ -879,7 +883,7 @@ export const UI_TEXT = {
       '▲▼で各列±3コマまで調整し、「照射する」で光を届けよう（部品・舟タップで詳細）',
   },
   en: {
-    gameTitle: 'The Moonlit Lantern Room',
+    gameTitle: 'Lighthouse Reels',
     titleBadge: 'Nocturnal Optics Puzzle',
     titleHook: 'Weave rings of light to guide lost vessels home',
     titleIntro: 'Spin & nudge three optical reels to channel lantern beams to drifting ships.',
@@ -995,6 +999,15 @@ export const UI_TEXT = {
       'Pick 1 of the 3 candidate parts on the shelf to preview before setting sail.',
     workshopFourthReelNotice:
       'A 4th reel will be added for free when setting sail for Night 5',
+    pendingSailModalTitle: 'Upgrade Not Confirmed',
+    pendingSailModalDesc:
+      'You have an unconfirmed slot upgrade/placement. Leaving now will cancel it without spending coins.',
+    sailWithoutUpgrading: 'Sail Without Upgrading',
+    retryWithoutUpgrading: 'Retry Without Upgrading',
+    backToWorkshop: 'Back to Workshop',
+    partDetailsLabel: 'Details',
+    partDetailsModalTitle: 'Part Details',
+    pendingSlotConfirmBadge: 'OK?',
     allBoatsSafe: '★ All Boats Safe!',
     readyForRescue: 'Ready for rescue',
     rescuedCanvas: 'Rescued!',
@@ -1027,7 +1040,7 @@ export const UI_TEXT = {
     nightRecordsTitle: 'Night Breakdown',
     nightRecordUnrecorded: 'Legacy save (unrecorded)',
     playAgain: 'Play Again from Night 1',
-    howToTitle: 'The Moonlit Lantern Room — How to Play',
+    howToTitle: 'Lighthouse Reels — How to Play',
     bannerNoSpringsTitle: 'Not enough Springs!',
     bannerNoSpringsSub: 'Nudge back toward 0 to refund a Spring',
     bannerNoSpringsForLockTitle: 'Not enough Springs!',
@@ -1266,16 +1279,22 @@ export function formatWorkshopConfirmReplaceShort(
   price = 0,
   isFree = false,
 ): string {
-  const oldName = formatPartShortLabel(lang, oldSlot);
-  const newName = PART_TRANSLATIONS[lang][newPart].shortLabel;
+  const oldPart = getSlotPartType(oldSlot);
+  const oldEmber = getSlotEmberValue(oldSlot);
+  const isEmberReset = oldPart === 'ember' && newPart === 'ember';
+  const transition = isEmberReset
+    ? lang === 'ja'
+      ? `種火 +${oldEmber}→+1`
+      : `Ember +${oldEmber}→+1`
+    : `${formatPartShortLabel(lang, oldSlot)}→${PART_TRANSLATIONS[lang][newPart].shortLabel}`;
   if (isFree) {
     return lang === 'ja'
-      ? `${oldName} → ${newName}・無料(0貨)｜もう一度タップで確定`
-      : `${oldName} → ${newName} · Free (0) | Tap again to confirm`;
+      ? `${transition}・0貨｜同じコマをもう一度タップで確定`
+      : `${transition} · Free | Tap the same slot to confirm`;
   }
   return lang === 'ja'
-    ? `${oldName} → ${newName}・${price}貨｜もう一度タップで確定`
-    : `${oldName} → ${newName} · ${price} | Tap again to confirm`;
+    ? `${transition}・${price}貨｜同じコマをもう一度タップで確定`
+    : `${transition} · ${price}c | Tap the same slot to confirm`;
 }
 
 export function formatWorkshopConfirmUpgradeShort(
@@ -1288,29 +1307,161 @@ export function formatWorkshopConfirmUpgradeShort(
   const exactTransition =
     fromPart === 'flame1'
       ? lang === 'ja'
-        ? '炎 +1 → +2'
-        : 'Flame +1 → +2'
+        ? '炎 +1→+2'
+        : 'Flame +1→+2'
       : fromPart === 'flame2'
         ? lang === 'ja'
-          ? '炎 +2 → +3'
-          : 'Flame +2 → +3'
+          ? '炎 +2→+3'
+          : 'Flame +2→+3'
         : fromPart === 'lens2'
           ? lang === 'ja'
-            ? 'レンズ ×2 → ×3'
-            : 'Lens ×2 → ×3'
+            ? 'レンズ ×2→×3'
+            : 'Lens ×2→×3'
           : fromPart === 'lens3'
             ? lang === 'ja'
-              ? 'レンズ ×3 → ×4'
-              : 'Lens ×3 → ×4'
-            : `${PART_TRANSLATIONS[lang][fromPart].shortLabel} → ${PART_TRANSLATIONS[lang][toPart].shortLabel}`;
+              ? 'レンズ ×3→×4'
+              : 'Lens ×3→×4'
+            : `${PART_TRANSLATIONS[lang][fromPart].shortLabel}→${PART_TRANSLATIONS[lang][toPart].shortLabel}`;
   if (isFree) {
     return lang === 'ja'
-      ? `${exactTransition}・無料｜もう一度タップで確定`
-      : `${exactTransition} · Free | Tap again to confirm`;
+      ? `${exactTransition}・0貨｜同じコマをもう一度タップで確定`
+      : `${exactTransition} · Free | Tap the same slot to confirm`;
   }
   return lang === 'ja'
-    ? `${exactTransition}・${price}貨｜もう一度タップで確定`
-    : `${exactTransition} · ${price} | Tap again to confirm`;
+    ? `${exactTransition}・${price}貨｜同じコマをもう一度タップで確定`
+    : `${exactTransition} · ${price}c | Tap the same slot to confirm`;
+}
+
+export function formatWorkshopIdleLastNightLine(
+  lang: Language,
+  rescued: number,
+  stranded: number,
+): string {
+  if (lang === 'ja') {
+    return stranded === 0
+      ? `前夜は全${rescued}隻救助｜部品選択・コマ2つで入替`
+      : `前夜は${rescued}隻救助・${stranded}隻座礁｜部品選択・入替`;
+  }
+  return stranded === 0
+    ? `Last night: ${rescued} rescued · Pick a part or swap slots`
+    : `Last night: ${rescued} rescued, ${stranded} stranded · Pick a part`;
+}
+
+export function formatNightStartGuideNotice(
+  lang: Language,
+  nightNumber: number,
+  gameMode: GameMode,
+  fourthReelAdded = false,
+): string {
+  const cfg = getNightCampaignConfig(nightNumber);
+  if (lang === 'ja') {
+    const base = `第${cfg.nightNumber}夜「${cfg.nameJa}」${gameMode === 'rough' ? '［荒海］' : ''}`;
+    return fourthReelAdded ? `第4リール追加！ ${base}` : base;
+  }
+  const base = `Night ${cfg.nightNumber} "${cfg.nameEn}"${gameMode === 'rough' ? ' [Rough Seas]' : ''}`;
+  return fourthReelAdded ? `4th Reel Added! ${base}` : base;
+}
+
+export function formatLaneAllocationOrderLine(
+  lang: Language,
+  lane: LaneIndex,
+  laneOutput: number,
+  steps: readonly LaneAllocationStep[],
+): string {
+  const symJa = (['Ⅰ', 'Ⅱ', 'Ⅲ'] as const)[lane];
+  const symEn = (['I', 'II', 'III'] as const)[lane];
+
+  if (steps.length === 0) {
+    return lang === 'ja'
+      ? `${symJa} 配分順：この海路に舟なし（出力${laneOutput} → ★+${laneOutput}）`
+      : `Lane ${symEn} order: No boats (Output ${laneOutput} → ★+${laneOutput})`;
+  }
+
+  const shortBoatName = (kind: BoatKind): string => {
+    if (lang === 'ja') {
+      switch (kind) {
+        case 'liner':
+          return '客船';
+        case 'small':
+          return '小舟';
+        case 'fast':
+          return '早舟';
+        case 'fog':
+          return '霧の船';
+        case 'merchant':
+          return '貨物船';
+        case 'twin':
+          return '双胴船';
+        case 'convoy':
+          return '船団';
+        case 'flagship':
+          return '母船';
+      }
+    }
+    switch (kind) {
+      case 'liner':
+        return 'Liner';
+      case 'small':
+        return 'Boat';
+      case 'fast':
+        return 'Fast';
+      case 'fog':
+        return 'Fog';
+      case 'merchant':
+        return 'Cargo';
+      case 'twin':
+        return 'Twin';
+      case 'convoy':
+        return 'Convoy';
+      case 'flagship':
+        return 'Flagship';
+    }
+  };
+
+  if (lang === 'ja') {
+    const parts = steps.map((st, idx) => {
+      const prefix = idx === 0 ? '先に' : '';
+      const name = shortBoatName(st.kind);
+      let outcome: string;
+      if (st.absorbedByFog) {
+        outcome = `霧吸収・${st.remainingBefore}のまま`;
+      } else if (st.remainingBefore === 0) {
+        outcome = '点灯済';
+      } else if (st.laneCleared) {
+        outcome =
+          st.kind === 'liner' && !st.willRescue
+            ? `${st.remainingBefore}→✓`
+            : '帰港！';
+      } else if (st.delivered === 0) {
+        outcome = `${st.remainingBefore}のまま`;
+      } else {
+        outcome = `${st.remainingBefore}→${st.remainingAfter}`;
+      }
+      return `${prefix}${name}へ${st.delivered}（${outcome}）`;
+    });
+    return `${symJa} 配分順：${parts.join(' → ')}`;
+  }
+
+  const parts = steps.map((st) => {
+    const name = shortBoatName(st.kind);
+    let outcome: string;
+    if (st.absorbedByFog) {
+      outcome = `absorbed, ${st.remainingBefore} left`;
+    } else if (st.remainingBefore === 0) {
+      outcome = 'Lit';
+    } else if (st.laneCleared) {
+      outcome =
+        st.kind === 'liner' && !st.willRescue
+          ? `${st.remainingBefore}→✓`
+          : 'Home!';
+    } else if (st.delivered === 0) {
+      outcome = `${st.remainingBefore} left`;
+    } else {
+      outcome = `${st.remainingBefore}→${st.remainingAfter}`;
+    }
+    return `${name} ${st.delivered} (${outcome})`;
+  });
+  return `Lane ${symEn} order: ${parts.join(' → ')}`;
 }
 
 export function formatPlacementBlockedFeedback(
@@ -1479,9 +1630,7 @@ export function formatOceanLinerTurnsLeft(
   const core =
     lang === 'ja'
       ? `あと${safeTurns}手`
-      : safeTurns === 1
-        ? '1 turn left'
-        : `${safeTurns} turns left`;
+      : `${safeTurns}t left`;
   return urgent ? `⚠ ${core}` : core;
 }
 
@@ -1846,10 +1995,90 @@ export function formatPartDescription(
   if (partId === 'ember') {
     const v = clampEmberValue(emberValue);
     return lang === 'ja'
-      ? `入った光に +${v} する（入力0でも光${v}を生む）。照射確定時にこのコマへ入った光が ${v} 以上なら +1 成長（最大+9）。`
-      : `Adds +${v} to incoming light (creates ${v} even from 0). On confirmed Shine, if input ≥ ${v}, grows +1 (max +9).`;
+      ? `入力0でも＋${v}。照射のたびに＋1成長。`
+      : `Adds +${v} light, even from zero.`;
   }
   return PART_TRANSLATIONS[lang][partId].description;
+}
+
+export function formatCompactPartLine(
+  lang: Language,
+  partId: OpticalPartId,
+  emberValue = 1,
+): string {
+  const v = clampEmberValue(emberValue);
+  if (partId === 'ember') {
+    return lang === 'ja'
+      ? `種火 — 入力0でも＋${v}。照射のたびに＋1成長。`
+      : `Ember — Adds +${v} light, even from zero.`;
+  }
+  const label =
+    partId === 'glass' && lang === 'ja'
+      ? '素通し'
+      : PART_TRANSLATIONS[lang][partId].name;
+  return `${label} — ${PART_TRANSLATIONS[lang][partId].description}`;
+}
+
+export function formatFullPartDetails(
+  lang: Language,
+  partId: OpticalPartId,
+  emberValue = 1,
+): string {
+  const v = clampEmberValue(emberValue);
+  if (lang === 'ja') {
+    switch (partId) {
+      case 'glass':
+        return '入った光をそのまま同じ段の次の列へ真っ直ぐ通します。ゾロ目の対象外で、部品を置くときの空き枠として使えます。';
+      case 'flame1':
+        return '入った光に +1 を加えて直進させます（入力が0でも光1を生み出します）。工房で炎を重ねると +1 → +2（3貨）→ +3（6貨）まで強化できます（1列の炎は最大4個）。';
+      case 'flame2':
+        return '入った光に +2 を加えて直進させます（入力が0でも光2を生み出します）。工房で炎を重ねると +3（6貨）まで強化できます。';
+      case 'flame3':
+        return '炎系統の最大段階です。入った光に +3 を加えて直進させます（入力が0でも光3を生み出します）。';
+      case 'ember':
+        return `現在の値は +${v} です。入った光に +${v} を加えます（入力が0でも光${v}を生みます）。夜の照射確定時に3段の窓内にあり、このコマへの入力光が ${v} 以上なら照射後に +1 成長します（最大+9）。新しい種火で上書きすると +1 に戻ります。`;
+      case 'lens2':
+        return '入った光の強さを 2倍 にして直進させます（入力が0のときは0のままです）。工房でレンズを重ねると ×2 → ×3（6貨）→ ×4（12貨）まで強化できます（1列のレンズは最大4個）。';
+      case 'lens3':
+        return '入った光の強さを 3倍 にして直進させます（入力が0のときは0のままです）。工房でレンズを重ねると ×4（12貨）まで強化できます。';
+      case 'lens4':
+        return 'レンズ系統の最大段階です。入った光の強さを 4倍 にして直進させます（入力が0のときは0のままです）。';
+      case 'mirrorUp':
+        return '入った光を次の列の1段上へ曲げます。最上段（Ⅰ）に置いた場合は上へはみ出さずそのまま直進します。1列に最大4個まで配置できます。';
+      case 'mirrorDown':
+        return '入った光を次の列の1段下へ曲げます。最下段（Ⅲ）に置いた場合は下へはみ出さずそのまま直進します。1列に最大4個まで配置できます。';
+      case 'prism':
+        return '入った光を直進させつつ、上下に隣接する段へも同じ強さで全量分配します（例：中段のプリズムに光4が入ると、上・中・下のすべてに4届きます。入力0なら0）。';
+      case 'collector':
+        return '同じ列の上下に隣接する段へ入ってきた光を自段に集め（元の段は0になり）、合計に ×1.5（小数点以下切り捨て：floor(合計×1.5)）した光を直進させます。';
+    }
+  }
+  switch (partId) {
+    case 'glass':
+      return 'Passes incoming light straight forward unchanged. Excluded from Row Matches and acts as an open slot for placing new parts.';
+    case 'flame1':
+      return 'Adds +1 to incoming light (creates 1 light even from 0). Stack another Flame in the Workshop to upgrade +1 → +2 (3c) → +3 (6c). Max 4 Flames per reel.';
+    case 'flame2':
+      return 'Adds +2 to incoming light (creates 2 light even from 0). Stack another Flame in the Workshop to upgrade to +3 (6c).';
+    case 'flame3':
+      return 'Max-tier Flame. Adds +3 to incoming light (creates 3 light even from 0).';
+    case 'ember':
+      return `Currently +${v}. Adds +${v} to incoming light (creates ${v} even from 0). On a confirmed Shine while visible in the 3-row window, if incoming light to this slot is ≥ ${v}, it permanently grows +1 (up to +9). Replacing it with a fresh Ember resets it to +1.`;
+    case 'lens2':
+      return 'Doubles incoming light (0 stays 0). Stack another Lens in the Workshop to upgrade ×2 → ×3 (6c) → ×4 (12c). Max 4 Lenses per reel.';
+    case 'lens3':
+      return 'Triples incoming light (0 stays 0). Stack another Lens in the Workshop to upgrade to ×4 (12c).';
+    case 'lens4':
+      return 'Max-tier Lens. Quadruples incoming light (0 stays 0).';
+    case 'mirrorUp':
+      return 'Bends incoming light one lane up into the next column. When placed in the top lane (I), it goes straight instead of leaving the board. Max 4 per reel.';
+    case 'mirrorDown':
+      return 'Bends incoming light one lane down into the next column. When placed in the bottom lane (III), it goes straight instead of leaving the board. Max 4 per reel.';
+    case 'prism':
+      return 'Sends the full incoming light straight ahead and to all adjacent lanes (e.g. light 4 into the middle lane sends 4 to top, middle, and bottom each; 0 stays 0).';
+    case 'collector':
+      return 'Gathers incoming light from adjacent upper/lower rows in the same column into its own row (setting donor rows to 0), then outputs floor(sum × 1.5) straight ahead.';
+  }
 }
 
 export function formatReplaceConfirmPrompt(

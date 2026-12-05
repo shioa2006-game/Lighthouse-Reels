@@ -1531,9 +1531,31 @@ export interface BoatLightAllocation {
   twinRemainingAfter?: [number, number];
 }
 
+export interface LaneAllocationStep {
+  uid: string;
+  id?: string;
+  kind: BoatKind;
+  lane: LaneIndex;
+  grace: number;
+  delivered: number;
+  remainingBefore: number;
+  remainingAfter: number;
+  willRescue: boolean;
+  laneCleared: boolean;
+  absorbedByFog?: boolean;
+  convoyRescuedCount?: number;
+  convoyRemainingBefore?: number;
+  convoyRemainingAfter?: number;
+}
+
 export interface LightAllocationResult {
   byBoat: Record<string, BoatLightAllocation>;
   byBoatMap: Map<string, BoatLightAllocation>;
+  laneOrder: [
+    LaneAllocationStep[],
+    LaneAllocationStep[],
+    LaneAllocationStep[],
+  ];
   laneLeftoverStars: [number, number, number];
   laneSurplus: [number, number, number];
   laneDeliveredTotal: [number, number, number];
@@ -1558,6 +1580,11 @@ export function allocateLightToBoats(
 ): LightAllocationResult {
   const byBoat: Record<string, BoatLightAllocation> = {};
   const byBoatMap = new Map<string, BoatLightAllocation>();
+  const laneOrder: [
+    LaneAllocationStep[],
+    LaneAllocationStep[],
+    LaneAllocationStep[],
+  ] = [[], [], []];
   const laneLeftoverStars: [number, number, number] = [0, 0, 0];
   const laneDeliveredTotal: [number, number, number] = [0, 0, 0];
   const rescuedUids: string[] = [];
@@ -1658,10 +1685,23 @@ export function allocateLightToBoats(
         if (!st) continue;
         const need = st.laneRemainingBefore[lane];
         const delivered = Math.min(need, remainingLight);
+        const remAfter = need - delivered;
         st.laneIncoming[lane] = delivered;
-        st.laneRemainingAfter[lane] = need - delivered;
+        st.laneRemainingAfter[lane] = remAfter;
         remainingLight -= delivered;
         laneDeliveredTotal[lane] += delivered;
+        laneOrder[laneIdx].push({
+          uid: boat.uid,
+          id: boat.id,
+          kind: 'liner',
+          lane: laneIdx,
+          grace: boat.grace,
+          delivered,
+          remainingBefore: need,
+          remainingAfter: remAfter,
+          willRescue: false,
+          laneCleared: remAfter === 0,
+        });
         continue;
       }
 
@@ -1672,10 +1712,23 @@ export function allocateLightToBoats(
         const sideRem = st.twinLightsBefore[sideIdx];
         const delivered =
           sideRem <= 0 ? 0 : Math.min(sideRem, remainingLight);
+        const remAfter = sideRem - delivered;
         st.twinDelivered[sideIdx] = delivered;
-        st.twinLightsAfter[sideIdx] = sideRem - delivered;
+        st.twinLightsAfter[sideIdx] = remAfter;
         remainingLight -= delivered;
         laneDeliveredTotal[lane] += delivered;
+        laneOrder[laneIdx].push({
+          uid: boat.uid,
+          id: boat.id,
+          kind: 'twin',
+          lane: laneIdx,
+          grace: boat.grace,
+          delivered,
+          remainingBefore: sideRem,
+          remainingAfter: remAfter,
+          willRescue: false,
+          laneCleared: remAfter === 0,
+        });
         continue;
       }
 
@@ -1728,6 +1781,21 @@ export function allocateLightToBoats(
         };
         byBoat[boat.uid] = entry;
         byBoatMap.set(boat.uid, entry);
+        laneOrder[laneIdx].push({
+          uid: boat.uid,
+          id: boat.id,
+          kind: 'convoy',
+          lane: laneIdx,
+          grace: boat.grace,
+          delivered,
+          remainingBefore: remBefore,
+          remainingAfter,
+          willRescue,
+          laneCleared: willRescue,
+          convoyRescuedCount,
+          convoyRemainingBefore: prevBoatCount,
+          convoyRemainingAfter: afterBoatCount,
+        });
         continue;
       }
 
@@ -1788,6 +1856,19 @@ export function allocateLightToBoats(
       };
       byBoat[boat.uid] = entry;
       byBoatMap.set(boat.uid, entry);
+      laneOrder[laneIdx].push({
+        uid: boat.uid,
+        id: boat.id,
+        kind: boat.kind ?? 'small',
+        lane: laneIdx,
+        grace: boat.grace,
+        delivered,
+        remainingBefore: remBefore,
+        remainingAfter,
+        willRescue,
+        laneCleared: willRescue,
+        absorbedByFog,
+      });
     }
 
     laneLeftoverStars[lane] = remainingLight;
@@ -1835,6 +1916,13 @@ export function allocateLightToBoats(
     };
     byBoat[uid] = entry;
     byBoatMap.set(uid, entry);
+    for (const laneIdx of [0, 1, 2] as const) {
+      for (const step of laneOrder[laneIdx]) {
+        if (step.uid === uid) {
+          step.willRescue = willRescue;
+        }
+      }
+    }
   }
 
   for (const [uid, st] of twinStates.entries()) {
@@ -1861,11 +1949,19 @@ export function allocateLightToBoats(
     };
     byBoat[uid] = entry;
     byBoatMap.set(uid, entry);
+    for (const laneIdx of st.lanes) {
+      for (const step of laneOrder[laneIdx]) {
+        if (step.uid === uid) {
+          step.willRescue = willRescue;
+        }
+      }
+    }
   }
 
   return {
     byBoat,
     byBoatMap,
+    laneOrder,
     laneLeftoverStars,
     laneSurplus: [
       laneLeftoverStars[0],
@@ -3597,6 +3693,7 @@ export interface LaneBoatTagInput {
   mastTopY: number;
   anchorY: number;
   hullAnchorY?: number;
+  isLiner?: boolean;
   textMode: 'single' | 'transition' | 'multiline';
   text: string;
   beforeText?: string;
@@ -3642,6 +3739,8 @@ export interface ComputeLaneBoatTagLayoutsOptions {
   safeLeft: number;
   safeRight: number;
   skyTagBounds?: SkyTagRect | null;
+  linerHullRect?: SkyTagRect | null;
+  linerTagRects?: readonly SkyTagRect[];
   minHorizGap?: number;
   minVertGap?: number;
   maxHorizShift?: number;
@@ -3697,6 +3796,8 @@ export function estimateTagTextWidth(text: string, fontPx: number): number {
       w += fontPx * 0.78;
     } else if (ch === '≥' || ch === '✕') {
       w += fontPx * 0.72;
+    } else if (ch === 'Ⅰ' || ch === 'Ⅱ' || ch === 'Ⅲ') {
+      w += fontPx * 0.82;
     } else if (ch === ' ') {
       w += fontPx * 0.28;
     } else if (ch.charCodeAt(0) > 0x2e00) {
@@ -3911,23 +4012,36 @@ export function computeLaneBoatTagLayouts(
     const baseHullY =
       item.hullAnchorY ?? Math.max(item.anchorY, item.boatCenterY + 6);
     const rawAnchorY =
-      vertSlot === 'lower'
-        ? Math.max(baseHullY, outerBottom + 4)
-        : Math.max(item.anchorY, outerBottom + 4);
-    const anchorY = Math.min(options.canvasHeight - 2, rawAnchorY);
+      outerTop > baseHullY
+        ? baseHullY
+        : vertSlot === 'lower'
+          ? Math.max(baseHullY, item.anchorY)
+          : item.anchorY;
+    const anchorY = clampVal(rawAnchorY, 4, options.canvasHeight - 2);
 
     const horizOffset = Math.abs(tagCenterX - item.boatCenterX);
     const vertOffset = Math.abs(tagCenterY - preferredCenterY);
     const needsLeaderLine =
-      forceLeaderLine || horizOffset > 10 || vertOffset > 12;
+      !item.isLiner &&
+      (forceLeaderLine || horizOffset > 10 || vertOffset > 12);
 
     const edgeInset = Math.min(10, outerW * 0.25);
-    const leaderStartX = clampVal(
+    let leaderStartX = clampVal(
       anchorX,
       outerLeft + edgeInset,
       outerRight - edgeInset,
     );
-    const leaderStartY = outerBottom;
+    let leaderStartY = outerBottom;
+    if (anchorX < outerLeft - 2 && anchorY >= outerTop - 6 && anchorY <= outerBottom + 8) {
+      leaderStartX = outerLeft;
+      leaderStartY = clampVal(anchorY, outerTop + 4, outerBottom - 4);
+    } else if (anchorX > outerRight + 2 && anchorY >= outerTop - 6 && anchorY <= outerBottom + 8) {
+      leaderStartX = outerRight;
+      leaderStartY = clampVal(anchorY, outerTop + 4, outerBottom - 4);
+    } else if (anchorY < outerTop) {
+      leaderStartX = clampVal(anchorX, outerLeft + edgeInset, outerRight - edgeInset);
+      leaderStartY = outerTop;
+    }
 
     return {
       boatId: item.boatId,
@@ -3955,6 +4069,270 @@ export function computeLaneBoatTagLayouts(
       preferredTopY: item.preferredTopY,
     };
   };
+
+  // Liner-aware obstacle avoidance: keep Liner lane tags anchored to the Liner hull
+  // and offset competing boats' tags cleanly clear of BOTH the Liner's hull window AND
+  // the Liner's lane tag (plus sky/screen edges), drawing a leader line ONLY when shifted.
+  const hasLinerContext =
+    Boolean(options.linerHullRect) ||
+    Boolean(options.linerTagRects && options.linerTagRects.length > 0) ||
+    measured.some((m) => m.item.isLiner);
+
+  if (hasLinerContext) {
+    const placedLayouts: LaneBoatTagLayout[] = [];
+    const byBoatId: Record<string, LaneBoatTagLayout> = {};
+    const hardObstacles: SkyTagRect[] = [];
+
+    if (options.linerHullRect) {
+      hardObstacles.push(options.linerHullRect);
+    }
+    if (options.linerTagRects) {
+      for (const r of options.linerTagRects) {
+        hardObstacles.push(r);
+      }
+    }
+
+    // 1. Place Liner tag(s) first directly anchored at their lane lamp position
+    const linerItems = measured.filter((m) => m.item.isLiner);
+    const otherItems = measured.filter((m) => !m.item.isLiner);
+    let linerCenterX = options.linerHullRect
+      ? (options.linerHullRect.left + options.linerHullRect.right) * 0.5
+      : options.canvasWidth * 0.5;
+
+    for (const lm of linerItems) {
+      linerCenterX = lm.item.boatCenterX;
+      const lx = clampVal(
+        lm.item.boatCenterX - lm.outerW * 0.5,
+        safeLeft,
+        safeRight - lm.outerW,
+      );
+      const effTop = getEffectiveTopForX(
+        laneBand.topBound,
+        lx,
+        lm.outerW,
+        lane,
+        options.skyTagBounds,
+      );
+      const ly = clampVal(
+        lm.item.preferredTopY,
+        effTop,
+        laneBand.bottomBound - lm.outerH,
+      );
+      const layout = buildLayout(lm, lx, ly, 'center', 'default', false);
+      placedLayouts.push(layout);
+      byBoatId[layout.boatId] = layout;
+      hardObstacles.push({
+        left: layout.outerLeft,
+        top: layout.outerTop,
+        right: layout.outerRight,
+        bottom: layout.outerBottom,
+      });
+    }
+
+    const computeOverlapArea = (
+      ax: number,
+      ay: number,
+      aw: number,
+      ah: number,
+      rect: SkyTagRect,
+      hGap: number,
+      vGap: number,
+    ): number => {
+      const ox =
+        Math.min(ax + aw + hGap, rect.right) - Math.max(ax, rect.left - hGap);
+      const oy =
+        Math.min(ay + ah + vGap, rect.bottom) - Math.max(ay, rect.top - vGap);
+      return ox > 0 && oy > 0 ? ox * oy : 0;
+    };
+
+    const placedTagObstacles: SkyTagRect[] = [
+      ...(options.linerTagRects ?? []),
+      ...placedLayouts.map((l) => ({
+        left: l.outerLeft,
+        top: l.outerTop,
+        right: l.outerRight,
+        bottom: l.outerBottom,
+      })),
+    ];
+
+    const hullRect = options.linerHullRect ?? null;
+
+    for (const om of otherItems) {
+      const defX = clampVal(
+        om.item.boatCenterX - om.outerW * 0.5,
+        safeLeft,
+        safeRight - om.outerW,
+      );
+      const defEffTop = getEffectiveTopForX(
+        laneBand.topBound,
+        defX,
+        om.outerW,
+        lane,
+        options.skyTagBounds,
+      );
+      const defY = clampVal(
+        om.item.preferredTopY,
+        defEffTop,
+        laneBand.bottomBound - om.outerH,
+      );
+
+      const scoreCandidate = (cx: number, cy: number) => {
+        const effTop = getEffectiveTopForX(
+          laneBand.topBound,
+          cx,
+          om.outerW,
+          lane,
+          options.skyTagBounds,
+        );
+        const clampedX = clampVal(cx, safeLeft, safeRight - om.outerW);
+        const clampedY = clampVal(cy, effTop, laneBand.bottomBound - om.outerH);
+        let tagOverlap = 0;
+        for (const r of placedTagObstacles) {
+          tagOverlap += computeOverlapArea(
+            clampedX,
+            clampedY,
+            om.outerW,
+            om.outerH,
+            r,
+            minHorizGap,
+            minVertGap,
+          );
+        }
+        let hullOverlap = 0;
+        if (hullRect) {
+          hullOverlap = computeOverlapArea(
+            clampedX,
+            clampedY,
+            om.outerW,
+            om.outerH,
+            hullRect,
+            4,
+            3,
+          );
+        }
+        const skyOverlap =
+          lane === 0 && options.skyTagBounds
+            ? computeOverlapArea(
+                clampedX,
+                clampedY,
+                om.outerW,
+                om.outerH,
+                options.skyTagBounds,
+                4,
+                4,
+              )
+            : 0;
+        const dist = Math.hypot(
+          clampedX + om.outerW * 0.5 - om.item.boatCenterX,
+          (clampedY - defY) * 1.35,
+        );
+        return {
+          x: clampedX,
+          y: clampedY,
+          totalOverlap: tagOverlap * 4 + hullOverlap * 2 + skyOverlap * 5,
+          dist,
+        };
+      };
+
+      const defEval = scoreCandidate(defX, defY);
+      if (defEval.totalOverlap <= 0.01) {
+        const layout = buildLayout(
+          om,
+          defEval.x,
+          defEval.y,
+          'center',
+          'default',
+          false,
+        );
+        placedLayouts.push(layout);
+        byBoatId[layout.boatId] = layout;
+        placedTagObstacles.push({
+          left: layout.outerLeft,
+          top: layout.outerTop,
+          right: layout.outerRight,
+          bottom: layout.outerBottom,
+        });
+        continue;
+      }
+
+      // Build clean candidate slots outside the Liner hull + Liner tag + placed tags
+      let minObsLeft = Infinity;
+      let maxObsRight = -Infinity;
+      for (const r of hardObstacles) {
+        if (r.left < minObsLeft) minObsLeft = r.left;
+        if (r.right > maxObsRight) maxObsRight = r.right;
+      }
+      if (!Number.isFinite(minObsLeft)) {
+        minObsLeft = linerCenterX - 30;
+        maxObsRight = linerCenterX + 30;
+      }
+
+      const preferLeft = om.item.boatCenterX <= linerCenterX;
+      const leftClearX = minObsLeft - minHorizGap - om.outerW;
+      const rightClearX = maxObsRight + minHorizGap;
+      const primaryX = preferLeft ? leftClearX : rightClearX;
+      const secondaryX = preferLeft ? rightClearX : leftClearX;
+
+      const ySlots = [
+        defY,
+        laneBand.topBound,
+        laneBand.bottomBound - om.outerH,
+        (laneBand.topBound + laneBand.bottomBound - om.outerH) * 0.5,
+      ];
+
+      const xSlots: number[] = [primaryX, secondaryX];
+      for (const r of placedTagObstacles) {
+        xSlots.push(r.left - minHorizGap - om.outerW);
+        xSlots.push(r.right + minHorizGap);
+      }
+      xSlots.push(defX - om.outerW * 0.85, defX + om.outerW * 0.85, defX);
+
+      let best = defEval;
+      let bestSide: 'left' | 'right' | 'center' = preferLeft ? 'left' : 'right';
+      let bestVert: 'default' | 'upper' | 'lower' = 'default';
+
+      for (const cx of xSlots) {
+        for (let yi = 0; yi < ySlots.length; yi++) {
+          const cy = ySlots[yi];
+          const cand = scoreCandidate(cx, cy);
+          const isBetterOverlap = cand.totalOverlap < best.totalOverlap - 0.5;
+          const isSameOverlapCloser =
+            Math.abs(cand.totalOverlap - best.totalOverlap) <= 0.5 &&
+            cand.dist < best.dist - 0.5;
+          if (isBetterOverlap || isSameOverlapCloser) {
+            best = cand;
+            bestSide =
+              cand.x + om.outerW * 0.5 < om.item.boatCenterX - 2
+                ? 'left'
+                : cand.x + om.outerW * 0.5 > om.item.boatCenterX + 2
+                  ? 'right'
+                  : 'center';
+            bestVert = yi === 1 ? 'upper' : yi === 2 ? 'lower' : 'default';
+          }
+        }
+      }
+
+      const layout = buildLayout(
+        om,
+        best.x,
+        best.y,
+        bestSide,
+        bestVert,
+        true,
+      );
+      placedLayouts.push(layout);
+      byBoatId[layout.boatId] = layout;
+      placedTagObstacles.push({
+        left: layout.outerLeft,
+        top: layout.outerTop,
+        right: layout.outerRight,
+        bottom: layout.outerBottom,
+      });
+    }
+
+    placedLayouts.sort((a, b) => a.outerLeft - b.outerLeft);
+    return {layouts: placedLayouts, byBoatId, nextBindings};
+  }
 
   // Default centered-above-sail positions for all items
   const defaultPlaced = measured.map((m) => {

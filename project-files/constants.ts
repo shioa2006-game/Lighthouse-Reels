@@ -923,7 +923,7 @@ export function nightHasOceanLiner(nightNumber: number): boolean {
 }
 
 /**
- * Configuration for the game: 月影の灯室 (Moonlit Lighthouse Lantern Room).
+ * Configuration for the game: 月影の灯室 (Lighthouse Reels).
  */
 export const CONFIG = {
   playerSprite: {
@@ -933,7 +933,7 @@ export const CONFIG = {
     group: 'Visuals',
   },
   title: {
-    value: 'The Moonlit Lantern Room',
+    value: 'Lighthouse Reels',
     type: 'string',
     label: 'Game Title',
     group: 'GAME',
