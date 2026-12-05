@@ -6,6 +6,7 @@ import {
   estimateTagTextWidth,
   type ComputeLaneBoatTagLayoutsOptions,
   type ComputeLaneBoatTagLayoutsResult,
+  type LaneAllocationStatus,
   type LaneAllocationStep,
   type LaneBoatTagInput,
   type LaneBoatTagLayout,
@@ -21,6 +22,7 @@ export {
   estimateTagTextWidth,
   type ComputeLaneBoatTagLayoutsOptions,
   type ComputeLaneBoatTagLayoutsResult,
+  type LaneAllocationStatus,
   type LaneAllocationStep,
   type LaneBoatTagInput,
   type LaneBoatTagLayout,
@@ -318,72 +320,37 @@ export const LighthouseSvg: React.FC<LighthouseSvgProps> = ({
         </clipPath>
       </defs>
 
-      {/* Left-edge horizontal brass optical conduits entering directly into the lighthouse wall (landscape side-by-side) */}
-      {isLandscapeSideBySide &&
-        g.laneY.map((ly, idx) => {
-          const conduitGlow = Math.max(0, Math.min(1, conduitShineIntensities[idx] ?? 0));
-          const isLit = activeNozzles[idx] || conduitGlow > 0.15;
-          const hasLight = !isSpinning && lanePowers[idx] > 0;
-          const wallL = g.wallLeftAtY[idx];
-          const pipeEnd = wallL + g.emitterEmbed;
-          return (
-            <g key={`intake-${idx}`}>
-              {/* Brass conduit pipe */}
-              <rect
-                x={0}
-                y={ly - g.conduitH / 2}
-                width={Math.max(4, pipeEnd)}
-                height={g.conduitH}
-                fill={`url(#brass-h-${uid})`}
-                stroke={conduitGlow > 0.2 ? '#fde68a' : '#271406'}
-                strokeWidth={conduitGlow > 0.2 ? '1.5' : '1.2'}
+      {/* Left-side intake sockets seated cleanly where the Perimeter Brass Conduits enter the Lighthouse wall */}
+      {g.laneY.map((ly, idx) => {
+        const conduitGlow = Math.max(
+          0,
+          Math.min(1, conduitShineIntensities[idx] ?? 0),
+        );
+        const wallL = g.wallLeftAtY[idx];
+        return (
+          <g key={`intake-socket-${idx}`}>
+            <rect
+              x={wallL - 3.5}
+              y={ly - 4.2}
+              width={6.5}
+              height={8.4}
+              rx="1.5"
+              fill={conduitGlow > 0.2 ? '#f6d57a' : '#a88642'}
+              stroke={conduitGlow > 0.2 ? '#fffbeb' : '#271406'}
+              strokeWidth={conduitGlow > 0.2 ? '1.3' : '1.0'}
+            />
+            {conduitGlow > 0.08 && (
+              <circle
+                cx={wallL - 1}
+                cy={ly}
+                r={3.5 + conduitGlow * 3.5}
+                fill="#fef08a"
+                opacity={conduitGlow * 0.65}
               />
-              {/* Inner optical light core */}
-              <line
-                x1={0}
-                y1={ly}
-                x2={Math.max(2, wallL + 2)}
-                y2={ly}
-                stroke={
-                  isLit
-                    ? '#fffbeb'
-                    : hasLight
-                      ? '#fde047'
-                      : 'rgba(15, 23, 42, 0.72)'
-                }
-                strokeWidth={
-                  conduitGlow > 0.15
-                    ? 2.8 + conduitGlow * 1.6
-                    : isLit
-                      ? 3.4
-                      : hasLight
-                        ? 2.4
-                        : 2
-                }
-                opacity={
-                  conduitGlow > 0.15
-                    ? 0.8 + conduitGlow * 0.2
-                    : isLit
-                      ? 0.98
-                      : hasLight
-                        ? 0.85
-                        : 0.7
-                }
-              />
-              {/* Left bulkhead seam grommet */}
-              <rect
-                x={0}
-                y={ly - g.conduitH / 2 - 2}
-                width={3.5}
-                height={g.conduitH + 4}
-                rx="1"
-                fill="#d4a359"
-                stroke={conduitGlow > 0.2 ? '#fef08a' : '#271406'}
-                strokeWidth="1"
-              />
-            </g>
-          );
-        })}
+            )}
+          </g>
+        );
+      })}
 
       {/* Teal / Blue-green roof & attached lightning spire */}
       <line
@@ -500,6 +467,36 @@ export const LighthouseSvg: React.FC<LighthouseSvgProps> = ({
           height={g.shaftH * 0.22}
           fill={`url(#redstripe-${uid})`}
         />
+        {/* Warm subtle bounce-light reflection on adjacent lighthouse stone wall beside active lenses */}
+        {g.laneY.map((ly, idx) => {
+          const lensShine = Math.max(
+            0,
+            Math.min(1, lensShineIntensities[idx] ?? 0),
+          );
+          if (lensShine <= 0.03) return null;
+          const wallR = g.wallRightAtY[idx];
+          const reflR = Math.max(14, g.nozzleHalfH * (2.1 + 1.15 * lensShine));
+          return (
+            <g key={`wall-refl-${idx}`}>
+              <ellipse
+                cx={wallR - 1}
+                cy={ly}
+                rx={reflR * 0.92}
+                ry={reflR * 1.1}
+                fill="#fde047"
+                opacity={lensShine * 0.28}
+              />
+              <ellipse
+                cx={wallR}
+                cy={ly}
+                rx={reflR * 0.46}
+                ry={reflR * 0.7}
+                fill="#fffbeb"
+                opacity={lensShine * 0.34}
+              />
+            </g>
+          );
+        })}
       </g>
 
       {/* Small tower windows */}
@@ -542,26 +539,17 @@ export const LighthouseSvg: React.FC<LighthouseSvgProps> = ({
         strokeWidth="1.4"
       />
 
-      {/* Bolted brass intake flanges on the left wall of the tower (landscape side-by-side) */}
-      {isLandscapeSideBySide &&
-        g.laneY.map((ly, idx) => {
-          const wallL = g.wallLeftAtY[idx];
-          const isLit = activeNozzles[idx];
-          const isReady = laneRescuable[idx];
-          return (
-            <rect
-              key={`intake-flange-${idx}`}
-              x={wallL - 2.5}
-              y={ly - g.conduitH / 2 - 2.2}
-              width={5.5}
-              height={g.conduitH + 4.4}
-              rx="1.5"
-              fill="#d4a359"
-              stroke={isLit || isReady ? '#fef08a' : '#271406'}
-              strokeWidth="1.2"
-            />
-          );
-        })}
+      {/* Warm bounce reflection on the top lantern glass housing when Lens Ⅰ ignites */}
+      {(lensShineIntensities[0] ?? 0) > 0.03 && (
+        <ellipse
+          cx={g.wallRightAtY[0] - 2}
+          cy={y0}
+          rx={Math.max(8, g.halfLantern * 0.85)}
+          ry={Math.max(8, (g.lanternBot - g.lanternTop) * 0.45)}
+          fill="#fef9c3"
+          opacity={Math.max(0, Math.min(1, lensShineIntensities[0] ?? 0)) * 0.35}
+        />
+      )}
 
       {/* 3 Right-Facing Brass Emitter Nozzles physically welded flush to the lighthouse right wall */}
       {g.laneY.map((ly, idx) => {
@@ -596,16 +584,16 @@ export const LighthouseSvg: React.FC<LighthouseSvgProps> = ({
             data-rim-pulsing={isRimPulsing ? 'true' : 'false'}
             data-lens-shine={lensShine > 0.12 ? 'true' : 'false'}
             data-pulse-nonce={pulseNonce}>
-            {/* Nozzle warm-gold flare glow (Phase 2 Shine flare or subtle rescue-ready halo) */}
+            {/* Nozzle warm-gold flare glow (Stage 3 Lens Ignition or subtle rescue-ready halo) */}
             {(lensShine > 0.04 || isLit || isRescuable) && (
               <>
                 {lensShine > 0.04 && (
                   <circle
                     cx={tipX - 1}
                     cy={ly}
-                    r={hornHalfH * (1.25 + lensShine * 1.15)}
+                    r={hornHalfH * (1.45 + lensShine * 1.3)}
                     fill="#f59e0b"
-                    opacity={lensShine * 0.34}
+                    opacity={lensShine * 0.3}
                   />
                 )}
                 <circle
@@ -613,15 +601,15 @@ export const LighthouseSvg: React.FC<LighthouseSvgProps> = ({
                   cy={ly}
                   r={
                     lensShine > 0.04
-                      ? hornHalfH * (1.05 + lensShine * 0.55)
+                      ? hornHalfH * (1.05 + lensShine * 0.72)
                       : isLit
                         ? hornHalfH * 1.35
                         : hornHalfH * 0.92
                   }
-                  fill={lensShine > 0.04 || isLit ? '#fef08a' : '#f59e0b'}
+                  fill={lensShine > 0.04 || isLit ? '#fde047' : '#f59e0b'}
                   opacity={
                     lensShine > 0.04
-                      ? 0.28 + lensShine * 0.58
+                      ? 0.3 + lensShine * 0.56
                       : isLit
                         ? 0.65
                         : 0.3
@@ -637,7 +625,7 @@ export const LighthouseSvg: React.FC<LighthouseSvgProps> = ({
               height={pipeHalfH * 2}
               rx="2"
               fill={`url(#brass-h-${uid})`}
-              stroke={lensShine > 0.2 ? '#fde68a' : '#271406'}
+              stroke={lensShine > 0.15 ? '#fde68a' : '#271406'}
               strokeWidth="1.3"
             />
             {/* Bolted brass mounting flange seated directly along the tower right wall */}
@@ -647,8 +635,8 @@ export const LighthouseSvg: React.FC<LighthouseSvgProps> = ({
               width={5.5}
               height={(pipeHalfH + 2.6) * 2}
               rx="1.5"
-              fill="#d4a359"
-              stroke={lensShine > 0.25 ? '#fef08a' : '#271406'}
+              fill={lensShine > 0.2 ? '#f7d87c' : '#d4a359'}
+              stroke={lensShine > 0.15 ? '#fef9c3' : '#271406'}
               strokeWidth="1.2"
             />
             {/* Flared brass emitter horn facing right */}
@@ -656,42 +644,76 @@ export const LighthouseSvg: React.FC<LighthouseSvgProps> = ({
               points={`${hornStartX},${ly - pipeHalfH - 1.5} ${tipX - 2},${ly - hornHalfH} ${tipX - 2},${ly + hornHalfH} ${hornStartX},${ly + pipeHalfH + 1.5}`}
               fill={`url(#brass-h-${uid})`}
               stroke={
-                lensShine > 0.15 || isLit || isRimPulsing ? '#fef08a' : '#451a03'
+                lensShine > 0.12 || isLit || isRimPulsing ? '#fef08a' : '#451a03'
               }
-              strokeWidth={lensShine > 0.35 ? '2.0' : '1.5'}
+              strokeWidth={lensShine > 0.25 ? '2.0' : '1.5'}
               strokeLinejoin="round"
             />
-            {/* Optical lens bezel rim & warm-gold core */}
+            {/* Warm reflection highlights along the brass bezel ring & horn edge when lens ignites */}
+            {lensShine > 0.06 && (
+              <g opacity={lensShine * 0.85}>
+                <line
+                  x1={hornStartX + 1.5}
+                  y1={ly - pipeHalfH - 0.5}
+                  x2={tipX - 3.5}
+                  y2={ly - hornHalfH + 1.2}
+                  stroke="#fffbeb"
+                  strokeWidth={1.6}
+                  strokeLinecap="round"
+                />
+                <line
+                  x1={hornStartX + 1.5}
+                  y1={ly + pipeHalfH + 0.5}
+                  x2={tipX - 3.5}
+                  y2={ly + hornHalfH - 1.2}
+                  stroke="#fde68a"
+                  strokeWidth={1.3}
+                  strokeLinecap="round"
+                />
+              </g>
+            )}
+            {/* Optical lens bezel rim & warm-gold / brightest pure-white core */}
             <ellipse
               cx={tipX - 2}
               cy={ly}
               rx={lensRx}
               ry={lensRy}
               fill={
-                lensShine > 0.35 || isLit
+                lensShine > 0.18 || isLit
                   ? '#fffbeb'
                   : hasLight
                     ? '#fde047'
                     : '#334155'
               }
               stroke={
-                lensShine > 0.15 || isLit || isRimPulsing ? '#fffbeb' : '#c99b43'
+                lensShine > 0.1 || isLit || isRimPulsing ? '#fffbeb' : '#c99b43'
               }
               strokeWidth={
-                lensShine > 0.35 ? '2.2' : isLit || isRimPulsing ? '1.8' : '1.4'
+                lensShine > 0.25 ? '2.3' : isLit || isRimPulsing ? '1.8' : '1.4'
               }
             />
-            {lensShine > 0.15 && (
-              <ellipse
-                cx={tipX - 2}
-                cy={ly}
-                rx={lensRx + 2.2 * lensShine}
-                ry={lensRy + 2.6 * lensShine}
-                fill="none"
-                stroke="#fde047"
-                strokeWidth={1.8 + lensShine * 1.4}
-                opacity={lensShine * 0.85}
-              />
+            {/* Pure-white brightest center core when lens is actively ignited */}
+            {lensShine > 0.08 && (
+              <>
+                <ellipse
+                  cx={tipX - 1.6}
+                  cy={ly}
+                  rx={Math.max(1.5, lensRx * (0.64 + 0.24 * lensShine))}
+                  ry={Math.max(3, lensRy * (0.66 + 0.22 * lensShine))}
+                  fill="#ffffff"
+                  opacity={Math.min(1, 0.55 + lensShine * 0.55)}
+                />
+                <ellipse
+                  cx={tipX - 2}
+                  cy={ly}
+                  rx={lensRx + 2.4 * lensShine}
+                  ry={lensRy + 2.8 * lensShine}
+                  fill="none"
+                  stroke="#fde047"
+                  strokeWidth={1.9 + lensShine * 1.4}
+                  opacity={lensShine * 0.9}
+                />
+              </>
             )}
             {/* Matching deep-navy & brass Roman numeral medallion (Ⅰ, Ⅱ, Ⅲ) beside lens */}
             <circle
@@ -1262,3 +1284,624 @@ export function drawFogAbsorptionPuff(
   }
   ctx.restore();
 }
+
+export interface PerimeterConduitsSvgProps {
+  width: number;
+  height: number;
+  paths: readonly [string, string, string];
+  laneOutputs: readonly [number, number, number];
+  shineProgress: number; // -1 when idle, 0..1 during active Shine
+  isIlluminating: boolean;
+  activeLanePulses?: readonly [boolean, boolean, boolean];
+}
+
+/**
+ * Renders the 3 thin perimeter brass conduits linking Output Windows (Ⅰ/Ⅱ/Ⅲ)
+ * cleanly along outer board gutters to Lighthouse Lenses (Ⅰ/Ⅱ/Ⅲ) in both
+ * portrait and landscape layouts.
+ * - Idle: subtle tarnished brass pipes (rgba(168, 134, 66, 0.34)) with metallic highlight.
+ * - Shine Stage 2 (~0.34 -> 0.58): bright white-gold luminous pulse racing ONLY along
+ *   lanes with laneOutputs[row] > 0; lanes with 0 output stay completely unlit.
+ */
+export const PerimeterConduitsSvg: React.FC<PerimeterConduitsSvgProps> = ({
+  width,
+  height,
+  paths,
+  laneOutputs,
+  shineProgress,
+  isIlluminating,
+  activeLanePulses,
+}) => {
+  if (width <= 10 || height <= 10) return null;
+
+  const STAGE2_START = 0.34;
+  const STAGE2_END = 0.56;
+  const PACKET_LEN = 0.34;
+  const activeStage2 = isIlluminating && shineProgress >= STAGE2_START;
+  const rawHead = activeStage2
+    ? (shineProgress - STAGE2_START) / (STAGE2_END - STAGE2_START)
+    : 0;
+  const lead = Math.max(0, Math.min(1, rawHead));
+  const tail = Math.max(0, Math.min(1, rawHead - PACKET_LEN));
+  const segLen = Math.max(0, lead - tail);
+  const trailFade =
+    !activeStage2
+      ? 0
+      : shineProgress <= 0.62
+        ? 1
+        : Math.max(0, 1 - (shineProgress - 0.62) / 0.26);
+
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      width={width}
+      height={height}
+      data-testid="perimeter-brass-conduits"
+      className="absolute inset-0 w-full h-full pointer-events-none z-[7] overflow-visible">
+      {paths.map((d, idx) => {
+        if (!d) return null;
+        const laneOut = laneOutputs[idx] ?? 0;
+        const isLaneLit = activeStage2 && laneOut > 0;
+        const isRimGlint = Boolean(activeLanePulses?.[idx]) && laneOut > 0;
+
+        return (
+          <g
+            key={`conduit-${idx}`}
+            data-testid={`brass-conduit-${idx}`}
+            data-conduit-lit={isLaneLit && segLen > 0.005 ? 'true' : 'false'}>
+            {/* Subtle dark bed groove for clean contrast along perimeter border */}
+            <path
+              d={d}
+              fill="none"
+              stroke="rgba(5, 10, 20, 0.55)"
+              strokeWidth={4.2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            {/* Resting thin dark tarnished brass pipe */}
+            <path
+              d={d}
+              fill="none"
+              stroke="rgba(168, 134, 66, 0.34)"
+              strokeWidth={2.5}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            {/* Subtle metallic brass specular highlight */}
+            <path
+              d={d}
+              fill="none"
+              stroke={
+                isRimGlint
+                  ? 'rgba(254, 240, 138, 0.65)'
+                  : 'rgba(232, 200, 126, 0.22)'
+              }
+              strokeWidth={0.95}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+
+            {/* Stage 2 active golden trail & bright white-gold luminous pulse (ONLY when laneOutputs[row] > 0) */}
+            {isLaneLit && trailFade > 0.01 && (
+              <>
+                {lead > 0.005 && (
+                  <path
+                    d={d}
+                    pathLength={1}
+                    fill="none"
+                    stroke="#fde047"
+                    strokeWidth={2.3}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeDasharray={`${lead} 2`}
+                    strokeDashoffset={0}
+                    opacity={trailFade * 0.62}
+                  />
+                )}
+                {segLen > 0.005 && (
+                  <>
+                    {/* Soft golden bloom around moving pulse */}
+                    <path
+                      d={d}
+                      pathLength={1}
+                      fill="none"
+                      stroke="#fde047"
+                      strokeWidth={5.8}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeDasharray={`${segLen} 2`}
+                      strokeDashoffset={-tail}
+                      opacity={0.46}
+                    />
+                    {/* Crisp white-gold inner core racing through the conduit */}
+                    <path
+                      d={d}
+                      pathLength={1}
+                      fill="none"
+                      stroke="#fffef5"
+                      strokeWidth={2.4}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeDasharray={`${segLen} 2`}
+                      strokeDashoffset={-tail}
+                      opacity={0.98}
+                    />
+                  </>
+                )}
+              </>
+            )}
+          </g>
+        );
+      })}
+    </svg>
+  );
+};
+
+export interface OceanLinerDeckWindowSpec {
+  lane: 0 | 1 | 2;
+  /** Exact SVG center Y aligned with Lane I (76), II (166), III (256). */
+  centerY: number;
+  stripX: number;
+  stripW: number;
+  stripY: number;
+  stripH: number;
+  windowXs: readonly number[];
+  windowY: number;
+  windowW: number;
+  windowH: number;
+  windowRadius: number;
+  reflectY: number;
+  reflectH: number;
+  /** Bow edge X in SVG coordinates (becomes screen-left light-entry side when flipped). */
+  bowEdgeX: number;
+}
+
+/**
+ * Authoritative 3-deck cabin window coordinates matching `assets/images/boat_ocean_liner.svg`
+ * (`viewBox="0 0 180 300"`), aligned to Lanes Ⅰ (y=76), Ⅱ (y=166), and Ⅲ (y=256).
+ */
+export const OCEAN_LINER_DECK_SPECS: readonly [
+  OceanLinerDeckWindowSpec,
+  OceanLinerDeckWindowSpec,
+  OceanLinerDeckWindowSpec,
+] = [
+  {
+    lane: 0,
+    centerY: 76,
+    stripX: 32,
+    stripW: 106,
+    stripY: 67.5,
+    stripH: 17,
+    windowXs: [35.5, 50, 64.5, 79, 93.5, 108, 122.5],
+    windowY: 69.5,
+    windowW: 11.5,
+    windowH: 13,
+    windowRadius: 1.8,
+    reflectY: 84.5,
+    reflectH: 11.5,
+    bowEdgeX: 141,
+  },
+  {
+    lane: 1,
+    centerY: 166,
+    stripX: 25,
+    stripW: 122,
+    stripY: 156.2,
+    stripH: 19.6,
+    windowXs: [28.5, 45.3, 62.1, 78.9, 95.7, 112.5, 129.3],
+    windowY: 158.2,
+    windowW: 13.2,
+    windowH: 15.6,
+    windowRadius: 2.2,
+    reflectY: 175.8,
+    reflectH: 18,
+    bowEdgeX: 153,
+  },
+  {
+    lane: 2,
+    centerY: 256,
+    stripX: 26,
+    stripW: 118,
+    stripY: 247.2,
+    stripH: 17.6,
+    windowXs: [30.2, 46.2, 62.2, 78.2, 94.2, 110.2, 126.2],
+    windowY: 249.2,
+    windowW: 12.4,
+    windowH: 13.6,
+    windowRadius: 2,
+    reflectY: 264.8,
+    reflectH: 10.5,
+    bowEdgeX: 152,
+  },
+];
+
+export interface OceanLinerDeckVisualState {
+  /** 0 = dark unlit blue-gray glass; (0..1) = left-to-right warm cascade ignition; 1 = fully lit */
+  cascadeProgress: number;
+  /** 0 = inactive; (0..1) = brief subtle left-edge partial-hit shimmer while keeping windows dark */
+  partialShimmerProgress: number;
+  /** Optional subtle highlight flag when deck just completed on the current Shine */
+  justCompleted?: boolean;
+}
+
+export interface DrawOceanLinerCabinDecksParams {
+  bx: number;
+  drawTopY: number;
+  drawW: number;
+  drawH: number;
+  isFlipped: boolean;
+  tiltRad?: number;
+  timeSec: number;
+  alpha?: number;
+  decks: readonly [
+    OceanLinerDeckVisualState,
+    OceanLinerDeckVisualState,
+    OceanLinerDeckVisualState,
+  ];
+  /** 0..1 intensity of warm golden celebration aura when all 3 decks are illuminated */
+  allLitAuraIntensity: number;
+}
+
+function traceRoundedBox(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const rad = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
+/**
+ * Renders the Ocean Liner's 3 per-deck cabin window rows, downward promenade deck
+ * reflections, left-to-right warm cascade ignition, partial-hit light-entry shimmer,
+ * and all-3-decks-lit warm golden aura synchronized strictly to the Ocean Liner hull.
+ * Drawn directly on the Ocean Liner hull layer — strictly behind overlapping boats & all tags.
+ */
+export function drawOceanLinerCabinDecks(
+  ctx: CanvasRenderingContext2D,
+  params: DrawOceanLinerCabinDecksParams,
+): void {
+  const {
+    bx,
+    drawTopY,
+    drawW,
+    drawH,
+    isFlipped,
+    tiltRad = 0,
+    timeSec,
+    alpha = 1,
+    decks,
+    allLitAuraIntensity,
+  } = params;
+
+  if (
+    !Number.isFinite(bx) ||
+    !Number.isFinite(drawTopY) ||
+    drawW <= 2 ||
+    drawH <= 2 ||
+    alpha <= 0.01
+  ) {
+    return;
+  }
+
+  const sx = drawW / 180;
+  const sy = drawH / 300;
+  const toX = (svgX: number) => -drawW * 0.5 + svgX * sx;
+  const toY = (svgY: number) => drawTopY + svgY * sy;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(bx, 0);
+  if (isFlipped) {
+    ctx.scale(-1, 1);
+  }
+  if (tiltRad !== 0) {
+    ctx.rotate(tiltRad);
+  }
+
+  // Soft golden showcase aura when all 3 decks are illuminated (reveal hold & homecoming sailing)
+  const auraAmt = Math.max(0, Math.min(1, allLitAuraIntensity));
+  if (auraAmt > 0.01) {
+    const auraBreathe = 0.93 + 0.07 * Math.sin(timeSec * 2.4);
+    const cxAura = toX(88);
+    const cyAura = toY(166);
+    const auraR = Math.max(12, drawH * 0.44);
+    const auraGrad = ctx.createRadialGradient(
+      cxAura,
+      cyAura,
+      Math.max(2, auraR * 0.14),
+      cxAura,
+      cyAura,
+      auraR,
+    );
+    auraGrad.addColorStop(
+      0,
+      `rgba(255, 249, 226, ${(0.22 * auraAmt * auraBreathe).toFixed(3)})`,
+    );
+    auraGrad.addColorStop(
+      0.55,
+      `rgba(251, 191, 36, ${(0.16 * auraAmt * auraBreathe).toFixed(3)})`,
+    );
+    auraGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+    ctx.fillStyle = auraGrad;
+    ctx.beginPath();
+    ctx.ellipse(
+      cxAura,
+      cyAura,
+      Math.max(0, drawW * 0.52),
+      Math.max(0, drawH * 0.42),
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+  }
+
+  for (let dIdx = 0; dIdx < 3; dIdx++) {
+    const spec = OCEAN_LINER_DECK_SPECS[dIdx];
+    const deckState = decks[dIdx];
+    const cascadeT = Math.max(0, Math.min(1, deckState.cascadeProgress));
+    const shimmerT = Math.max(0, Math.min(1, deckState.partialShimmerProgress));
+    const count = spec.windowXs.length;
+    const breathe = 0.94 + 0.06 * Math.sin(timeSec * 2.1 + dIdx * 1.15);
+
+    const stripX = toX(spec.stripX);
+    const stripY = toY(spec.stripY);
+    const stripW = spec.stripW * sx;
+    const stripH = spec.stripH * sy;
+    const stripR = Math.max(1.2, 2.2 * Math.min(sx, sy));
+
+    // 1. Soft outer amber halo & downward warm promenade reflection strip for lit portion of this deck
+    if (cascadeT > 0.005) {
+      const litSpanSvg = spec.stripW * cascadeT;
+      // When flipped (DRIFTING/ILLUMINATING), screen-left is SVG right (stripX + stripW), so sweep right->left in SVG coords
+      const litStartSvgX = isFlipped
+        ? spec.stripX + spec.stripW - litSpanSvg
+        : spec.stripX;
+      const litX = toX(litStartSvgX);
+      const litW = Math.max(1, litSpanSvg * sx);
+
+      // Soft warm outer halo along the lit window row
+      const haloPadY = Math.max(4, 7.5 * sy);
+      const haloPadX = Math.max(3, 5.5 * sx);
+      const haloGrad = ctx.createLinearGradient(
+        litX,
+        stripY - haloPadY,
+        litX,
+        stripY + stripH + haloPadY,
+      );
+      haloGrad.addColorStop(0, 'rgba(245, 158, 11, 0)');
+      haloGrad.addColorStop(
+        0.5,
+        `rgba(251, 191, 36, ${(0.34 * breathe).toFixed(3)})`,
+      );
+      haloGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      ctx.fillStyle = haloGrad;
+      traceRoundedBox(
+        ctx,
+        litX - haloPadX,
+        stripY - haloPadY,
+        litW + haloPadX * 2,
+        stripH + haloPadY * 2,
+        haloPadY,
+      );
+      ctx.fill();
+
+      // Warm deck reflection strip immediately beneath the lit row of windows
+      const refY = toY(spec.reflectY);
+      const refH = Math.max(3, spec.reflectH * sy);
+      const refGrad = ctx.createLinearGradient(litX, refY, litX, refY + refH);
+      refGrad.addColorStop(
+        0,
+        `rgba(251, 191, 36, ${(0.3 * breathe).toFixed(3)})`,
+      );
+      refGrad.addColorStop(
+        0.45,
+        `rgba(245, 158, 11, ${(0.16 * breathe).toFixed(3)})`,
+      );
+      refGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      ctx.fillStyle = refGrad;
+      traceRoundedBox(
+        ctx,
+        litX,
+        refY,
+        litW,
+        refH,
+        Math.max(1.2, 2.5 * sy),
+      );
+      ctx.fill();
+    }
+
+    // 2. Crisp dark-framed cabin gallery recessed strip
+    traceRoundedBox(ctx, stripX, stripY, stripW, stripH, stripR);
+    ctx.fillStyle = '#13233a';
+    ctx.fill();
+    ctx.lineWidth = Math.max(0.9, 1.15 * Math.min(sx, sy));
+    ctx.strokeStyle =
+      cascadeT > 0.05 ? 'rgba(245, 158, 11, 0.72)' : '#0a1322';
+    ctx.stroke();
+
+    // 3. Individual cabin windows (7 continuous crisp panes per deck)
+    const winW = Math.max(2, spec.windowW * sx);
+    const winH = Math.max(2, spec.windowH * sy);
+    const winY = toY(spec.windowY);
+    const winR = Math.max(0.8, spec.windowRadius * Math.min(sx, sy));
+
+    for (let i = 0; i < count; i++) {
+      const winX = toX(spec.windowXs[i]);
+      // Left-to-right in screen space (facing lighthouse -> far side of deck)
+      const screenOrderIdx = isFlipped ? count - 1 - i : i;
+      let winLit = 0;
+      if (cascadeT >= 1) {
+        winLit = 1;
+      } else if (cascadeT > 0) {
+        const start = (screenOrderIdx / count) * 0.62;
+        const raw = Math.max(0, Math.min(1, (cascadeT - start) / 0.38));
+        winLit = 1 - Math.pow(1 - raw, 2.2);
+      }
+
+      if (winLit <= 0.02) {
+        // Unlit Deck: cool blue-gray glass (#465f78 / #5b7692) + subtle sky sheen + crisp #13233a frame
+        const glassGrad = ctx.createLinearGradient(
+          winX,
+          winY,
+          winX,
+          winY + winH,
+        );
+        glassGrad.addColorStop(0, '#465f78');
+        glassGrad.addColorStop(1, '#5b7692');
+        traceRoundedBox(ctx, winX, winY, winW, winH, winR);
+        ctx.fillStyle = glassGrad;
+        ctx.fill();
+
+        // Subtle cool moonlit sky sheen across top-left corner of pane
+        ctx.save();
+        ctx.clip();
+        ctx.fillStyle = 'rgba(198, 222, 244, 0.22)';
+        ctx.beginPath();
+        ctx.moveTo(winX, winY);
+        ctx.lineTo(winX + winW * 0.78, winY);
+        ctx.lineTo(winX, winY + winH * 0.58);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        traceRoundedBox(ctx, winX, winY, winW, winH, winR);
+        ctx.lineWidth = Math.max(0.85, 1.15 * Math.min(sx, sy));
+        ctx.strokeStyle = '#13233a';
+        ctx.stroke();
+      } else {
+        // Lit Deck: soft amber halo + rich amber rim (#f59e0b/#fbbf24) + warm pale cream center (#fff9e2/#fff2c2)
+        const intensity = winLit * breathe;
+        const winCx = winX + winW * 0.5;
+        const winCy = winY + winH * 0.5;
+
+        // Per-pane soft warm outer bloom
+        const localHaloR = Math.max(2, Math.max(winW, winH) * 0.92);
+        const paneHalo = ctx.createRadialGradient(
+          winCx,
+          winCy,
+          Math.max(0.5, localHaloR * 0.2),
+          winCx,
+          winCy,
+          localHaloR,
+        );
+        paneHalo.addColorStop(
+          0,
+          `rgba(251, 191, 36, ${(0.44 * intensity).toFixed(3)})`,
+        );
+        paneHalo.addColorStop(1, 'rgba(245, 158, 11, 0)');
+        ctx.fillStyle = paneHalo;
+        ctx.beginPath();
+        ctx.arc(winCx, winCy, localHaloR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Rich amber rim filling pane border
+        traceRoundedBox(ctx, winX, winY, winW, winH, winR);
+        ctx.fillStyle = intensity > 0.65 ? '#f59e0b' : '#d97706';
+        ctx.fill();
+
+        // Warm pale cream center inset
+        const inset = Math.max(0.8, Math.min(winW, winH) * 0.14);
+        const innerW = Math.max(1, winW - inset * 2);
+        const innerH = Math.max(1, winH - inset * 2);
+        const creamGrad = ctx.createLinearGradient(
+          winX,
+          winY + inset,
+          winX,
+          winY + inset + innerH,
+        );
+        creamGrad.addColorStop(0, '#fff9e2');
+        creamGrad.addColorStop(0.62, '#fff2c2');
+        creamGrad.addColorStop(1, '#fbbf24');
+        traceRoundedBox(
+          ctx,
+          winX + inset,
+          winY + inset,
+          innerW,
+          innerH,
+          Math.max(0.4, winR * 0.65),
+        );
+        ctx.fillStyle = creamGrad;
+        ctx.fill();
+
+        // Brief bright ignition crest right as the cascade wavefront activates this pane
+        if (winLit > 0.12 && winLit < 0.94) {
+          const crest = Math.sin(winLit * Math.PI);
+          ctx.fillStyle = `rgba(255, 255, 245, ${(0.55 * crest).toFixed(3)})`;
+          traceRoundedBox(ctx, winX, winY, winW, winH, winR);
+          ctx.fill();
+        }
+
+        // Crisp dark mullion frame so individual lit panes stay sharply separated at 390x844
+        traceRoundedBox(ctx, winX, winY, winW, winH, winR);
+        ctx.lineWidth = Math.max(0.8, 1.05 * Math.min(sx, sy));
+        ctx.strokeStyle = 'rgba(42, 24, 8, 0.85)';
+        ctx.stroke();
+      }
+    }
+
+    // 4. Case C Partial-Hit Shimmer: single brief, subtle glint right at the light-entry hull edge
+    // while keeping ALL 7 cabin windows in this deck dark blue-gray glass!
+    if (cascadeT <= 0 && shimmerT > 0 && shimmerT < 1) {
+      const env =
+        shimmerT < 0.24
+          ? shimmerT / 0.24
+          : Math.max(0, 1 - Math.pow((shimmerT - 0.24) / 0.76, 1.45));
+      if (env > 0.01) {
+        const entrySvgX = isFlipped ? spec.bowEdgeX : spec.stripX - 5;
+        const ex = toX(entrySvgX);
+        const ey = toY(spec.centerY);
+        const rx = Math.max(3, 10 * sx);
+        const ry = Math.max(5, 13.5 * sy);
+
+        const shimGrad = ctx.createRadialGradient(
+          ex,
+          ey,
+          Math.max(0.5, rx * 0.15),
+          ex,
+          ey,
+          Math.max(rx, ry),
+        );
+        shimGrad.addColorStop(
+          0,
+          `rgba(255, 249, 226, ${(0.72 * env).toFixed(3)})`,
+        );
+        shimGrad.addColorStop(
+          0.45,
+          `rgba(251, 191, 36, ${(0.36 * env).toFixed(3)})`,
+        );
+        shimGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+        ctx.fillStyle = shimGrad;
+        ctx.beginPath();
+        ctx.ellipse(ex, ey, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp thin edge highlight streak right on the hull's light-entry rim
+        ctx.strokeStyle = `rgba(255, 249, 226, ${(0.78 * env).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.2, 1.8 * sx);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(ex, ey - ry * 0.58);
+        ctx.lineTo(ex, ey + ry * 0.58);
+        ctx.stroke();
+      }
+    }
+  }
+
+  ctx.restore();
+}
+

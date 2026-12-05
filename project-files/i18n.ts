@@ -881,6 +881,10 @@ export const UI_TEXT = {
     hintIlluminating: '灯台の光が海路を照らしています…',
     hintAdjustDefault:
       '▲▼で各列±3コマまで調整し、「照射する」で光を届けよう（部品・舟タップで詳細）',
+    laneDetailsBtn: '海路詳細',
+    linerAllClearBadge: '3段達成・帰港 ✓',
+    laneSurplusLabel: '余剰光',
+    noBoatsInLane: 'この海路に舟なし',
   },
   en: {
     gameTitle: 'Lighthouse Reels',
@@ -1054,6 +1058,10 @@ export const UI_TEXT = {
     hintIlluminating: 'Lantern beams are sweeping the sea lanes…',
     hintAdjustDefault:
       'Nudge any reel up to ±3 slots (▲/▼), then press Shine. Tap parts or boats to inspect.',
+    laneDetailsBtn: 'Lane Details',
+    linerAllClearBadge: 'All 3 clear · Home ✓',
+    laneSurplusLabel: 'Leftover light',
+    noBoatsInLane: 'No boats in this lane',
   },
 } as const;
 
@@ -1272,6 +1280,24 @@ export function formatWorkshopSelectedShort(
     : `${name} · ${price} | Pick a slot`;
 }
 
+export function formatWorkshopConfirmPlaceShort(
+  lang: Language,
+  newPart: OpticalPartId,
+  price = 0,
+  isFree = false,
+): string {
+  const afterLabel = PART_TRANSLATIONS[lang][newPart].shortLabel;
+  if (isFree) {
+    return lang === 'ja'
+      ? `空きコマ → ${afterLabel}　0貨　もう一度タップで確定`
+      : `Empty → ${afterLabel} · Free · Tap again to confirm`;
+  }
+  const coinWord = price === 1 ? '1 Coin' : `${price} Coins`;
+  return lang === 'ja'
+    ? `空きコマ → ${afterLabel}　${price}貨　もう一度タップで確定`
+    : `Empty → ${afterLabel} · ${coinWord} · Tap again to confirm`;
+}
+
 export function formatWorkshopConfirmReplaceShort(
   lang: Language,
   oldSlot: ReelSlot,
@@ -1284,17 +1310,18 @@ export function formatWorkshopConfirmReplaceShort(
   const isEmberReset = oldPart === 'ember' && newPart === 'ember';
   const transition = isEmberReset
     ? lang === 'ja'
-      ? `種火 +${oldEmber}→+1`
-      : `Ember +${oldEmber}→+1`
-    : `${formatPartShortLabel(lang, oldSlot)}→${PART_TRANSLATIONS[lang][newPart].shortLabel}`;
+      ? `種火 +${oldEmber} → +1`
+      : `Ember +${oldEmber} → +1`
+    : `${formatPartShortLabel(lang, oldSlot)} → ${PART_TRANSLATIONS[lang][newPart].shortLabel}`;
   if (isFree) {
     return lang === 'ja'
-      ? `${transition}・0貨｜同じコマをもう一度タップで確定`
-      : `${transition} · Free | Tap the same slot to confirm`;
+      ? `${transition}　0貨　もう一度タップで確定`
+      : `${transition} · Free · Tap again to confirm`;
   }
+  const coinWord = price === 1 ? '1 Coin' : `${price} Coins`;
   return lang === 'ja'
-    ? `${transition}・${price}貨｜同じコマをもう一度タップで確定`
-    : `${transition} · ${price}c | Tap the same slot to confirm`;
+    ? `${transition}　${price}貨　もう一度タップで確定`
+    : `${transition} · ${coinWord} · Tap again to confirm`;
 }
 
 export function formatWorkshopConfirmUpgradeShort(
@@ -1307,29 +1334,30 @@ export function formatWorkshopConfirmUpgradeShort(
   const exactTransition =
     fromPart === 'flame1'
       ? lang === 'ja'
-        ? '炎 +1→+2'
-        : 'Flame +1→+2'
+        ? '炎 +1 → +2'
+        : 'Flame +1 → +2'
       : fromPart === 'flame2'
         ? lang === 'ja'
-          ? '炎 +2→+3'
-          : 'Flame +2→+3'
+          ? '炎 +2 → +3'
+          : 'Flame +2 → +3'
         : fromPart === 'lens2'
           ? lang === 'ja'
-            ? 'レンズ ×2→×3'
-            : 'Lens ×2→×3'
+            ? 'レンズ ×2 → ×3'
+            : 'Lens ×2 → ×3'
           : fromPart === 'lens3'
             ? lang === 'ja'
-              ? 'レンズ ×3→×4'
-              : 'Lens ×3→×4'
-            : `${PART_TRANSLATIONS[lang][fromPart].shortLabel}→${PART_TRANSLATIONS[lang][toPart].shortLabel}`;
+              ? 'レンズ ×3 → ×4'
+              : 'Lens ×3 → ×4'
+            : `${PART_TRANSLATIONS[lang][fromPart].shortLabel} → ${PART_TRANSLATIONS[lang][toPart].shortLabel}`;
   if (isFree) {
     return lang === 'ja'
-      ? `${exactTransition}・0貨｜同じコマをもう一度タップで確定`
-      : `${exactTransition} · Free | Tap the same slot to confirm`;
+      ? `${exactTransition}　0貨　もう一度タップで確定`
+      : `${exactTransition} · Free · Tap again to confirm`;
   }
+  const coinWord = price === 1 ? '1 Coin' : `${price} Coins`;
   return lang === 'ja'
-    ? `${exactTransition}・${price}貨｜同じコマをもう一度タップで確定`
-    : `${exactTransition} · ${price}c | Tap the same slot to confirm`;
+    ? `${exactTransition}　${price}貨　もう一度タップで確定`
+    : `${exactTransition} · ${coinWord} · Tap again to confirm`;
 }
 
 export function formatWorkshopIdleLastNightLine(
@@ -1362,106 +1390,299 @@ export function formatNightStartGuideNotice(
   return fourthReelAdded ? `4th Reel Added! ${base}` : base;
 }
 
+export function getShortBoatLabel(kind: BoatKind, lang: Language): string {
+  if (lang === 'ja') {
+    switch (kind) {
+      case 'liner':
+        return '客船';
+      case 'small':
+        return '小舟';
+      case 'fast':
+        return '早舟';
+      case 'fog':
+        return '霧の船';
+      case 'merchant':
+        return '貨物船';
+      case 'twin':
+        return '双胴船';
+      case 'convoy':
+        return '船団';
+      case 'flagship':
+        return '母船';
+    }
+  }
+  switch (kind) {
+    case 'liner':
+      return 'Liner';
+    case 'small':
+      return 'Small';
+    case 'fast':
+      return 'Fast';
+    case 'fog':
+      return 'Fog';
+    case 'merchant':
+      return 'Cargo';
+    case 'twin':
+      return 'Twin';
+    case 'convoy':
+      return 'Convoy';
+    case 'flagship':
+      return 'Flagship';
+  }
+}
+
+const CIRCLED_NUMERALS = [
+  '①',
+  '②',
+  '③',
+  '④',
+  '⑤',
+  '⑥',
+  '⑦',
+  '⑧',
+  '⑨',
+  '⑩',
+] as const;
+
+export function getCircledNumber(indexZeroBased: number): string {
+  return CIRCLED_NUMERALS[indexZeroBased] ?? `(${indexZeroBased + 1})`;
+}
+
+export function getListBoatName(kind: BoatKind, lang: Language): string {
+  if (lang === 'ja') {
+    switch (kind) {
+      case 'liner':
+        return '大型客船';
+      case 'small':
+        return '小舟';
+      case 'fast':
+        return '早舟';
+      case 'fog':
+        return '霧の舟';
+      case 'merchant':
+        return '貨物船';
+      case 'twin':
+        return '双胴船';
+      case 'convoy':
+        return '船団';
+      case 'flagship':
+        return '母船';
+    }
+  }
+  switch (kind) {
+    case 'liner':
+      return 'Ocean Liner';
+    case 'small':
+      return 'Small Boat';
+    case 'fast':
+      return 'Fast Boat';
+    case 'fog':
+      return 'Fog Boat';
+    case 'merchant':
+      return 'Cargo Ship';
+    case 'twin':
+      return 'Twin Ship';
+    case 'convoy':
+      return 'Convoy';
+    case 'flagship':
+      return 'Flagship';
+  }
+}
+
+export function getLinerLaneTierName(lane: LaneIndex, lang: Language): string {
+  if (lang === 'ja') {
+    return lane === 0 ? '上段' : lane === 1 ? '中段' : '下段';
+  }
+  return lane === 0 ? 'Upper' : lane === 1 ? 'Middle' : 'Lower';
+}
+
+export function formatLanePanelHeader(
+  lang: Language,
+  lane: LaneIndex,
+  laneOutput: number,
+): string {
+  const symJa = (['Ⅰ', 'Ⅱ', 'Ⅲ'] as const)[lane];
+  const symEn = (['I', 'II', 'III'] as const)[lane];
+  return lang === 'ja'
+    ? `${symJa}　出力 ${laneOutput}`
+    : `Lane ${symEn} · Output ${laneOutput}`;
+}
+
+export function formatLinerSummaryLaneRow(
+  lang: Language,
+  lane: LaneIndex,
+  beforeLight: number,
+  afterLight: number,
+): string {
+  const sym = (['Ⅰ', 'Ⅱ', 'Ⅲ'] as const)[lane];
+  const tier = getLinerLaneTierName(lane, lang);
+  const b = Math.max(0, Math.trunc(beforeLight));
+  const a = Math.max(0, Math.trunc(afterLight));
+  if (b === 0) {
+    return lang === 'ja' ? `${sym}（${tier}）: ✓` : `${sym} (${tier}): ✓`;
+  }
+  if (a === 0) {
+    return lang === 'ja'
+      ? `${sym}（${tier}）: ${b} → ✓`
+      : `${sym} (${tier}): ${b} → ✓`;
+  }
+  return lang === 'ja'
+    ? `${sym}（${tier}）: ${b} → ${a}`
+    : `${sym} (${tier}): ${b} → ${a}`;
+}
+
+export function formatLaneAllocationStepRow(
+  lang: Language,
+  step: LaneAllocationStep,
+): string {
+  const num = getCircledNumber(step.orderIndex);
+  const name = getListBoatName(step.kind, lang);
+  const symJa = (['Ⅰ', 'Ⅱ', 'Ⅲ'] as const)[step.lane];
+  const symEn = (['I', 'II', 'III'] as const)[step.lane];
+  const tierName = getLinerLaneTierName(step.lane, lang);
+  const before = Math.max(0, Math.trunc(step.beforeLight));
+  const after = Math.max(0, Math.trunc(step.afterLight));
+  const deliv = Math.max(0, Math.trunc(step.delivered));
+  const abs = Math.max(0, Math.trunc(step.absorbedLight));
+
+  if (step.kind === 'liner') {
+    const labelJa = `${num} ${name}（${symJa}）`;
+    const labelEn = `${num} ${name} (${symEn})`;
+    if (step.status === 'already_clear') {
+      if (step.willRescueBoat) {
+        return lang === 'ja'
+          ? `${labelJa}　達成済み・帰港 ✓（光は通過）`
+          : `${labelEn} · Clear · Home ✓ (passes through)`;
+      }
+      return lang === 'ja'
+        ? `${labelJa}　達成済み ✓（光は通過）`
+        : `${labelEn} · Clear ✓ (passes through)`;
+    }
+    if (step.status === 'rescued') {
+      return lang === 'ja'
+        ? `${labelJa}　${deliv}受光・${tierName}達成・帰港 ✓`
+        : `${labelEn} · ${deliv} light · ${tierName} clear · Home ✓`;
+    }
+    if (step.status === 'lane_cleared') {
+      return lang === 'ja'
+        ? `${labelJa}　${deliv}受光・${tierName}達成 ✓`
+        : `${labelEn} · ${deliv} light · ${tierName} clear ✓`;
+    }
+    if (step.status === 'no_light') {
+      return lang === 'ja'
+        ? `${labelJa}　届かず・残り ${before}`
+        : `${labelEn} · No light · ${before} left`;
+    }
+    return lang === 'ja'
+      ? `${labelJa}　${deliv}受光・残り ${before}→${after}`
+      : `${labelEn} · ${deliv} light · ${before}→${after} left`;
+  }
+
+  if (step.kind === 'twin') {
+    const labelJa = `${num} ${name}（${symJa}）`;
+    const labelEn = `${num} ${name} (${symEn})`;
+    if (step.status === 'already_clear') {
+      if (step.willRescueBoat) {
+        return lang === 'ja'
+          ? `${labelJa}　達成済み・帰港 ✓（光は通過）`
+          : `${labelEn} · Clear · Home ✓ (passes through)`;
+      }
+      return lang === 'ja'
+        ? `${labelJa}　達成済み ✓（光は通過）`
+        : `${labelEn} · Clear ✓ (passes through)`;
+    }
+    if (step.status === 'rescued') {
+      return lang === 'ja'
+        ? `${labelJa}　${deliv}受光・帆達成・帰港 ✓`
+        : `${labelEn} · ${deliv} light · Sail clear · Home ✓`;
+    }
+    if (step.status === 'lane_cleared') {
+      return lang === 'ja'
+        ? `${labelJa}　${deliv}受光・帆達成 ✓`
+        : `${labelEn} · ${deliv} light · Sail clear ✓`;
+    }
+    if (step.status === 'no_light') {
+      return lang === 'ja'
+        ? `${labelJa}　届かず・残り ${before}`
+        : `${labelEn} · No light · ${before} left`;
+    }
+    return lang === 'ja'
+      ? `${labelJa}　${deliv}受光・残り ${before}→${after}`
+      : `${labelEn} · ${deliv} light · ${before}→${after} left`;
+  }
+
+  if (step.kind === 'fog') {
+    if (step.status === 'rescued') {
+      return lang === 'ja'
+        ? `${num} ${name}　${deliv}受光・帰港 ✓`
+        : `${num} ${name} · ${deliv} light · Home ✓`;
+    }
+    if (step.status === 'fog_absorbed') {
+      return lang === 'ja'
+        ? `${num} ${name}　${abs}吸収・条件未達 ≥${before}`
+        : `${num} ${name} · ${abs} absorbed · Needs ≥${before}`;
+    }
+    return lang === 'ja'
+      ? `${num} ${name}　届かず・≥${before}`
+      : `${num} ${name} · No light · ≥${before}`;
+  }
+
+  if (step.kind === 'convoy') {
+    const rescuedCnt = step.convoyRescuedCount ?? 0;
+    const remBeforeCnt = step.convoyRemainingBefore ?? 1;
+    const remAfterCnt = step.convoyRemainingAfter ?? remBeforeCnt;
+    const nextBefore = step.convoyNextBefore ?? before;
+    const nextAfter = step.convoyNextAfter ?? after;
+    if (step.status === 'rescued') {
+      return lang === 'ja'
+        ? `${num} ${name}　${deliv}受光・${rescuedCnt}隻帰港・完了 ✓`
+        : `${num} ${name} · ${deliv} light · ${rescuedCnt} home · Clear ✓`;
+    }
+    if (step.status === 'no_light') {
+      return lang === 'ja'
+        ? `${num} ${name}　届かず・残り${remBeforeCnt}隻（次 ${nextBefore}）`
+        : `${num} ${name} · No light · ${remBeforeCnt} left (next ${nextBefore})`;
+    }
+    if (rescuedCnt > 0) {
+      return lang === 'ja'
+        ? `${num} ${name}　${deliv}受光・${rescuedCnt}隻帰港・残り${remAfterCnt}隻（次 ${nextAfter}）`
+        : `${num} ${name} · ${deliv} light · ${rescuedCnt} home · ${remAfterCnt} left (next ${nextAfter})`;
+    }
+    return lang === 'ja'
+      ? `${num} ${name}　${deliv}受光・残り${remAfterCnt}隻（次 ${nextBefore}→${nextAfter}）`
+      : `${num} ${name} · ${deliv} light · ${remAfterCnt} left (next ${nextBefore}→${nextAfter})`;
+  }
+
+  // Normal / Fast / Cargo / Flagship
+  if (step.status === 'rescued') {
+    return lang === 'ja'
+      ? `${num} ${name}　${deliv}受光・帰港 ✓`
+      : `${num} ${name} · ${deliv} light · Home ✓`;
+  }
+  if (step.status === 'no_light') {
+    return lang === 'ja'
+      ? `${num} ${name}　届かず・残り ${before}`
+      : `${num} ${name} · No light · ${before} left`;
+  }
+  return lang === 'ja'
+    ? `${num} ${name}　${deliv}受光・残り ${before}→${after}`
+    : `${num} ${name} · ${deliv} light · ${before}→${after} left`;
+}
+
 export function formatLaneAllocationOrderLine(
   lang: Language,
   lane: LaneIndex,
   laneOutput: number,
   steps: readonly LaneAllocationStep[],
 ): string {
-  const symJa = (['Ⅰ', 'Ⅱ', 'Ⅲ'] as const)[lane];
-  const symEn = (['I', 'II', 'III'] as const)[lane];
-
+  const hdr = formatLanePanelHeader(lang, lane, laneOutput);
   if (steps.length === 0) {
     return lang === 'ja'
-      ? `${symJa} 配分順：この海路に舟なし（出力${laneOutput} → ★+${laneOutput}）`
-      : `Lane ${symEn} order: No boats (Output ${laneOutput} → ★+${laneOutput})`;
+      ? `${hdr}：この海路に舟なし（★+${laneOutput}）`
+      : `${hdr}: No boats (★+${laneOutput})`;
   }
-
-  const shortBoatName = (kind: BoatKind): string => {
-    if (lang === 'ja') {
-      switch (kind) {
-        case 'liner':
-          return '客船';
-        case 'small':
-          return '小舟';
-        case 'fast':
-          return '早舟';
-        case 'fog':
-          return '霧の船';
-        case 'merchant':
-          return '貨物船';
-        case 'twin':
-          return '双胴船';
-        case 'convoy':
-          return '船団';
-        case 'flagship':
-          return '母船';
-      }
-    }
-    switch (kind) {
-      case 'liner':
-        return 'Liner';
-      case 'small':
-        return 'Boat';
-      case 'fast':
-        return 'Fast';
-      case 'fog':
-        return 'Fog';
-      case 'merchant':
-        return 'Cargo';
-      case 'twin':
-        return 'Twin';
-      case 'convoy':
-        return 'Convoy';
-      case 'flagship':
-        return 'Flagship';
-    }
-  };
-
-  if (lang === 'ja') {
-    const parts = steps.map((st, idx) => {
-      const prefix = idx === 0 ? '先に' : '';
-      const name = shortBoatName(st.kind);
-      let outcome: string;
-      if (st.absorbedByFog) {
-        outcome = `霧吸収・${st.remainingBefore}のまま`;
-      } else if (st.remainingBefore === 0) {
-        outcome = '点灯済';
-      } else if (st.laneCleared) {
-        outcome =
-          st.kind === 'liner' && !st.willRescue
-            ? `${st.remainingBefore}→✓`
-            : '帰港！';
-      } else if (st.delivered === 0) {
-        outcome = `${st.remainingBefore}のまま`;
-      } else {
-        outcome = `${st.remainingBefore}→${st.remainingAfter}`;
-      }
-      return `${prefix}${name}へ${st.delivered}（${outcome}）`;
-    });
-    return `${symJa} 配分順：${parts.join(' → ')}`;
-  }
-
-  const parts = steps.map((st) => {
-    const name = shortBoatName(st.kind);
-    let outcome: string;
-    if (st.absorbedByFog) {
-      outcome = `absorbed, ${st.remainingBefore} left`;
-    } else if (st.remainingBefore === 0) {
-      outcome = 'Lit';
-    } else if (st.laneCleared) {
-      outcome =
-        st.kind === 'liner' && !st.willRescue
-          ? `${st.remainingBefore}→✓`
-          : 'Home!';
-    } else if (st.delivered === 0) {
-      outcome = `${st.remainingBefore} left`;
-    } else {
-      outcome = `${st.remainingBefore}→${st.remainingAfter}`;
-    }
-    return `${name} ${st.delivered} (${outcome})`;
-  });
-  return `Lane ${symEn} order: ${parts.join(' → ')}`;
+  const rows = steps.map((st) => formatLaneAllocationStepRow(lang, st));
+  return `${hdr} | ${rows.join(' / ')}`;
 }
 
 export function formatPlacementBlockedFeedback(
@@ -1629,8 +1850,8 @@ export function formatOceanLinerTurnsLeft(
   const safeTurns = Math.max(0, Math.trunc(turnsLeft));
   const core =
     lang === 'ja'
-      ? `あと${safeTurns}手`
-      : `${safeTurns}t left`;
+      ? `客船 あと${safeTurns}手`
+      : `Liner ${safeTurns}t`;
   return urgent ? `⚠ ${core}` : core;
 }
 
@@ -1888,10 +2109,63 @@ export function formatWorkshopReelRule(
   return `Slots per reel: ${lengths.join(' · ')}. The frame marks the 3 visible slots.`;
 }
 
+export function formatShinePreviewText(
+  lang: Language,
+  actualRescuedBoats: number,
+  rescuedGroups: number,
+): string {
+  const boats = Math.max(0, Math.trunc(actualRescuedBoats));
+  const groups = Math.max(0, Math.trunc(rescuedGroups));
+  if (boats <= 0) return UI_TEXT[lang].hintAdjustDefault;
+  if (lang === 'ja') {
+    const base = `${boats}隻が帰港予定`;
+    return groups >= 2 ? `${base}（${groups}組同時・ゼンマイ+1）` : base;
+  }
+  const base =
+    boats === 1
+      ? '1 boat ready for rescue'
+      : `${boats} boats ready for rescue`;
+  return groups >= 2 ? `${base} (${groups} groups · +1 Spring)` : base;
+}
+
+export function formatShineResultText(
+  lang: Language,
+  actualRescuedBoats: number,
+  rescuedGroups: number,
+): string {
+  const boats = Math.max(0, Math.trunc(actualRescuedBoats));
+  const groups = Math.max(0, Math.trunc(rescuedGroups));
+  if (boats <= 0) return '';
+  if (lang === 'ja') {
+    const base = `${boats}隻救助！`;
+    return groups >= 2 ? `${base}（${groups}組同時・ゼンマイ+1）` : base;
+  }
+  const base =
+    boats === 1 ? '1 boat rescued!' : `${boats} boats rescued!`;
+  return groups >= 2 ? `${base} (${groups} groups · +1 Spring)` : base;
+}
+
+export function formatVictorySubtitle(
+  lang: Language,
+  cumulativeStranded: number,
+): string {
+  const stranded = Math.max(0, Math.trunc(cumulativeStranded || 0));
+  if (stranded === 0) {
+    return lang === 'ja'
+      ? '20夜を照らし、すべての舟を港へ導きました。'
+      : 'You guided every vessel home over 20 nights.';
+  }
+  return lang === 'ja'
+    ? '20夜の灯を守り、大型客船を港へ導きました。'
+    : 'You kept the light for 20 nights and guided the liner home.';
+}
+
 export function formatDynamicAdjustHint(
   lang: Language,
   params: {
-    rescuableCount: number;
+    rescuableCount?: number;
+    actualRescuedBoats?: number;
+    rescuedGroups?: number;
     suggestedNudge?: {
       col: number; // 1-based
       dir: 'up' | 'down';
@@ -1901,28 +2175,24 @@ export function formatDynamicAdjustHint(
     } | null;
   },
 ): string {
-  const {rescuableCount, suggestedNudge} = params;
+  const actualBoats = params.actualRescuedBoats ?? params.rescuableCount ?? 0;
+  const groups = params.rescuedGroups ?? params.rescuableCount ?? 0;
+  const {suggestedNudge} = params;
 
-  if (suggestedNudge && suggestedNudge.rescuesCount > rescuableCount) {
+  if (actualBoats > 0) {
+    return formatShinePreviewText(lang, actualBoats, groups);
+  }
+
+  if (suggestedNudge && suggestedNudge.rescuesCount > actualBoats) {
     const laneName = getLaneName(suggestedNudge.lane, lang);
     if (lang === 'ja') {
       return `リール${suggestedNudge.col}を${
         suggestedNudge.dir === 'up' ? '▲' : '▼'
-      }にずらすと${laneName}が${suggestedNudge.light}になり${suggestedNudge.rescuesCount}隻帰港できます。`;
+      }にずらすと${laneName}が${suggestedNudge.light}になり${suggestedNudge.rescuesCount}隻が帰港予定になります。`;
     }
-    return `Nudge Reel ${suggestedNudge.col} ${suggestedNudge.dir}: the ${laneName} beam reaches ${suggestedNudge.light} light, enough to rescue ${suggestedNudge.rescuesCount} ${suggestedNudge.rescuesCount === 1 ? 'boat' : 'boats'}.`;
+    return `Nudge Reel ${suggestedNudge.col} ${suggestedNudge.dir}: the ${laneName} beam reaches ${suggestedNudge.light} light, ready to rescue ${suggestedNudge.rescuesCount} ${suggestedNudge.rescuesCount === 1 ? 'boat' : 'boats'}.`;
   }
 
-  if (rescuableCount >= 2) {
-    return lang === 'ja'
-      ? `この光路で${rescuableCount}隻同時に帰港できます！（ゼンマイ+1）`
-      : `Shining now will rescue ${rescuableCount} boats at once! (+1 Spring)`;
-  }
-  if (rescuableCount === 1) {
-    return lang === 'ja'
-      ? '1隻帰港できます。▲▼で±3コマまで調整や、部品・舟のタップ確認も可能です。'
-      : '1 boat is ready for rescue. Nudge ▲/▼ up to ±3 slots to optimize or tap any part/boat.';
-  }
   return UI_TEXT[lang].hintAdjustDefault;
 }
 

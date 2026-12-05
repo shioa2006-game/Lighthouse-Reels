@@ -5,9 +5,38 @@ import {Language, formatPartDisplayName} from './i18n';
 export interface OpticalPartIconProps {
   partId: OpticalPartId;
   emberValue?: number;
+  boostFlash?: number; // 0..1 momentary wavefront boost brightness
+  hideValueBadge?: boolean;
   className?: string;
   size?: number | string;
   lang?: Language;
+}
+
+export function getOpticalPartValueBadge(
+  partId: OpticalPartId,
+  emberValue = 1,
+): {text: string; color: string} | null {
+  const safeEmberVal = clampEmberValue(emberValue);
+  switch (partId) {
+    case 'flame1':
+      return {text: '+1', color: '#fef3c7'};
+    case 'flame2':
+      return {text: '+2', color: '#fef3c7'};
+    case 'flame3':
+      return {text: '+3', color: '#fef08a'};
+    case 'ember':
+      return {text: `+${safeEmberVal}`, color: '#ffe4e6'};
+    case 'lens2':
+      return {text: '×2', color: '#e0f2fe'};
+    case 'lens3':
+      return {text: '×3', color: '#e0f2fe'};
+    case 'lens4':
+      return {text: '×4', color: '#e0f2fe'};
+    case 'collector':
+      return {text: '×1.5', color: '#fef08a'};
+    default:
+      return null;
+  }
 }
 
 const VALUE_BADGE_FONT =
@@ -22,6 +51,8 @@ const VALUE_BADGE_FONT =
 export const OpticalPartIcon: React.FC<OpticalPartIconProps> = ({
   partId,
   emberValue = 1,
+  boostFlash = 0,
+  hideValueBadge = false,
   className = '',
   size = '100%',
   lang = 'en' as Language,
@@ -30,40 +61,25 @@ export const OpticalPartIcon: React.FC<OpticalPartIconProps> = ({
   const safeEmberVal = clampEmberValue(emberValue);
   const part = OPTICAL_PARTS[partId];
   const partName = formatPartDisplayName(lang, partId, safeEmberVal);
+  const flash = Math.max(0, Math.min(1, boostFlash));
 
-  let valueText: string | null = null;
-  let valueColor = '#f8fafc';
-  if (partId === 'flame1') {
-    valueText = '+1';
-    valueColor = '#fef3c7';
-  } else if (partId === 'flame2') {
-    valueText = '+2';
-    valueColor = '#fef3c7';
-  } else if (partId === 'flame3') {
-    valueText = '+3';
-    valueColor = '#fef08a';
-  } else if (partId === 'ember') {
-    valueText = `+${safeEmberVal}`;
-    valueColor = '#ffe4e6';
-  } else if (partId === 'lens2') {
-    valueText = '×2';
-    valueColor = '#e0f2fe';
-  } else if (partId === 'lens3') {
-    valueText = '×3';
-    valueColor = '#e0f2fe';
-  } else if (partId === 'lens4') {
-    valueText = '×4';
-    valueColor = '#e0f2fe';
-  } else if (partId === 'collector') {
-    valueText = '×1.5';
-    valueColor = '#fef08a';
-  }
+  const valueBadge = getOpticalPartValueBadge(partId, safeEmberVal);
+  const valueText = hideValueBadge ? null : (valueBadge?.text ?? null);
+  const valueColor = valueBadge?.color ?? '#f8fafc';
 
   return (
     <svg
       viewBox="0 0 100 100"
       width={size}
       height={size}
+      data-boost-flash={flash > 0.05 ? 'true' : undefined}
+      style={
+        flash > 0.02
+          ? {
+              filter: `brightness(${(1 + 0.52 * flash).toFixed(2)}) drop-shadow(0 0 ${(6 * flash).toFixed(1)}px rgba(254, 240, 138, ${(0.88 * flash).toFixed(2)}))`,
+            }
+          : undefined
+      }
       className={`block select-none pointer-events-none ${className}`}
       role="img"
       aria-label={partName}>
@@ -695,19 +711,37 @@ export const OpticalPartIcon: React.FC<OpticalPartIconProps> = ({
         const rectX = isWideBadge ? 44 : 51;
         const rectW = isWideBadge ? 53 : 46;
         const textX = rectX + rectW / 2;
+        const badgeCenterY = 79.5;
+        const badgeScale = flash > 0.02 ? 1 + 0.1 * flash : 1;
         return (
-          <g>
+          <g
+            transform={
+              badgeScale !== 1
+                ? `translate(${textX}, ${badgeCenterY}) scale(${badgeScale.toFixed(3)}) translate(${-textX}, ${-badgeCenterY})`
+                : undefined
+            }>
+            {flash > 0.05 && (
+              <rect
+                x={rectX - 2.5}
+                y="59.5"
+                width={rectW + 5}
+                height="40"
+                rx="11"
+                fill="#fde047"
+                fillOpacity={0.34 * flash}
+              />
+            )}
             <rect
               x={rectX}
               y="62"
               width={rectW}
               height="35"
               rx="9"
-              fill="#08101c"
-              fillOpacity="0.92"
-              stroke="#ffffff"
-              strokeOpacity="0.18"
-              strokeWidth="2.4"
+              fill={flash > 0.15 ? '#2c1e09' : '#08101c'}
+              fillOpacity={flash > 0.15 ? 0.98 : 0.92}
+              stroke={flash > 0.08 ? '#fef08a' : '#ffffff'}
+              strokeOpacity={flash > 0.08 ? Math.min(1, 0.5 + 0.5 * flash) : 0.18}
+              strokeWidth={flash > 0.08 ? 2.8 + flash * 1.4 : 2.4}
             />
             <text
               x={textX}
@@ -716,8 +750,8 @@ export const OpticalPartIcon: React.FC<OpticalPartIconProps> = ({
               dominantBaseline="central"
               fontFamily={VALUE_BADGE_FONT}
               fontSize={isWideBadge ? '19' : '24'}
-              fontWeight="700"
-              fill={valueColor}
+              fontWeight={flash > 0.15 ? '900' : '700'}
+              fill={flash > 0.15 ? '#ffffff' : valueColor}
               style={{fontVariantNumeric: 'tabular-nums'}}>
               {valueText}
             </text>

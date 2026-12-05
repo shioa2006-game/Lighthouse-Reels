@@ -498,12 +498,46 @@ export function createReelsForNight(nightNumber: number): ReelRing[] {
 export const INITIAL_REELS: ReelRing[] = createInitialReels();
 
 export interface BeamSegment {
-  fromCol: number; // -1 = emitter, 0..2 = reel col
+  fromCol: number; // -1 = emitter, 0..numCols-1 = reel col
   fromRow: number;
-  toCol: number; // 0..2 = reel col, 3 = sea lane exit
+  toCol: number; // 0..numCols-1 = reel col, numCols = sea lane exit
   toRow: number;
   power: number;
   isBranch?: boolean;
+}
+
+export interface OpticsCellTrace {
+  col: number;
+  row: number;
+  /** Light arriving from the left column (or wick for col 0) before Collector gather. */
+  rawIncomingLight: number;
+  /** Effective incoming light at this cell after Collector gather (matches cellInputs[col][row]). */
+  incomingLight: number;
+  /** Light emitted by this cell (0 when blockedBySeagull). */
+  outgoingLight: number;
+  /** True when Flame, Ember, Lens, Collector, or Row Match increased light output at this cell. */
+  amplified: boolean;
+  /** True specifically when the part itself (Flame, Ember, Lens, Collector) boosted light. */
+  amplifiedByPart: boolean;
+  /** True when this cell belongs to a matched row with outgoing light > 0. */
+  amplifiedByRowMatch: boolean;
+  blockedBySeagull: boolean;
+  partType: OpticalPartId;
+  emberValue: number;
+}
+
+export interface OpticsTransitionEdge {
+  kind: 'wick' | 'gather' | 'forward';
+  fromCol: number; // -1 for wick, 0..numCols-1 for reels
+  fromRow: number;
+  toCol: number; // 0..numCols-1 for reels, numCols for Output Window
+  toRow: number;
+  /** Positive light amount actually flowing along this edge (> 0). */
+  amount: number;
+  partType?: OpticalPartId;
+  isBranch?: boolean;
+  isBend?: boolean;
+  isGather?: boolean;
 }
 
 export type MatchKind =
@@ -557,6 +591,8 @@ export interface OpticsSolution {
   cellIn: number[][]; // [row][col]
   cellInputs: number[][]; // [col][row]
   cellOut: number[][]; // [row][col]
+  cellTrace: OpticsCellTrace[][]; // [col][row]
+  transitions: OpticsTransitionEdge[];
   wickLevel: number;
   baseOutputs: [number, number, number];
   matchedRows: number[];
@@ -689,17 +725,29 @@ export function solveOptics(
   );
   const baseOutputs: [number, number, number] = [0, 0, 0];
   const segments: BeamSegment[] = [];
+  const transitions: OpticsTransitionEdge[] = [];
+  const cellTrace: OpticsCellTrace[][] = Array.from({length: numCols}, () => []);
 
   for (let row = 0; row < NUM_ROWS; row++) {
     cellIn[row][0] = safeWickLevel;
     cellInputs[0][row] = safeWickLevel;
-    segments.push({
-      fromCol: -1,
-      fromRow: row,
-      toCol: 0,
-      toRow: row,
-      power: safeWickLevel,
-    });
+    if (safeWickLevel > 0) {
+      segments.push({
+        fromCol: -1,
+        fromRow: row,
+        toCol: 0,
+        toRow: row,
+        power: safeWickLevel,
+      });
+      transitions.push({
+        kind: 'wick',
+        fromCol: -1,
+        fromRow: row,
+        toCol: 0,
+        toRow: row,
+        amount: safeWickLevel,
+      });
+    }
     for (let col = 0; col < numCols; col++) {
       const slot = getExposedSlot(reels[col] ?? [], positions[col] ?? 0, row);
       visibleParts[row][col] = getSlotPartType(slot);
@@ -732,6 +780,17 @@ export function solveOptics(
               power: donorTop,
               isBranch: true,
             });
+            transitions.push({
+              kind: 'gather',
+              fromCol: col,
+              fromRow: row - 1,
+              toCol: col,
+              toRow: row,
+              amount: donorTop,
+              partType: 'collector',
+              isBranch: true,
+              isGather: true,
+            });
           }
         }
         if (row + 1 <= 2) {
@@ -747,6 +806,17 @@ export function solveOptics(
               power: donorBot,
               isBranch: true,
             });
+            transitions.push({
+              kind: 'gather',
+              fromCol: col,
+              fromRow: row + 1,
+              toCol: col,
+              toRow: row,
+              amount: donorBot,
+              partType: 'collector',
+              isBranch: true,
+              isGather: true,
+            });
           }
         }
         working[row] = gathered;
@@ -755,6 +825,7 @@ export function solveOptics(
 
     // Part Effect Pass (row = 0, 1, 2) using each row's working[row]
     for (let row = 0; row < NUM_ROWS; row++) {
+      const rawIn = cellIn[row][col];
       const inVal = working[row];
       cellInputs[col][row] = inVal;
       const part = visibleParts[row][col];
@@ -765,10 +836,42 @@ export function solveOptics(
         : applyOpticalPart(inVal, part, emberVal);
       cellOut[row][col] = outVal;
 
+      const isBoostPart =
+        part === 'flame1' ||
+        part === 'flame2' ||
+        part === 'flame3' ||
+        part === 'ember' ||
+        part === 'lens2' ||
+        part === 'lens3' ||
+        part === 'lens4' ||
+        part === 'collector';
+      const amplifiedByPart =
+        !blockedBySeagull &&
+        isBoostPart &&
+        outVal > 0 &&
+        (outVal > inVal || outVal > rawIn);
+
+      cellTrace[col][row] = {
+        col,
+        row,
+        rawIncomingLight: rawIn,
+        incomingLight: inVal,
+        outgoingLight: outVal,
+        amplified: amplifiedByPart,
+        amplifiedByPart,
+        amplifiedByRowMatch: false,
+        blockedBySeagull,
+        partType: part,
+        emberValue: emberVal,
+      };
+
       if (outVal > 0) {
         const targets = getTargetRows(row, part);
         for (const targetRow of targets) {
           const isBranch = part === 'prism' && targetRow !== row;
+          const isBend =
+            (part === 'mirrorUp' || part === 'mirrorDown') &&
+            targetRow !== row;
           if (col < numCols - 1) {
             cellIn[targetRow][col + 1] += outVal;
             segments.push({
@@ -779,6 +882,17 @@ export function solveOptics(
               power: outVal,
               isBranch,
             });
+            transitions.push({
+              kind: 'forward',
+              fromCol: col,
+              fromRow: row,
+              toCol: col + 1,
+              toRow: targetRow,
+              amount: outVal,
+              partType: part,
+              isBranch,
+              isBend,
+            });
           } else {
             baseOutputs[targetRow] += outVal;
             segments.push({
@@ -788,6 +902,17 @@ export function solveOptics(
               toRow: targetRow,
               power: outVal,
               isBranch,
+            });
+            transitions.push({
+              kind: 'forward',
+              fromCol: col,
+              fromRow: row,
+              toCol: numCols,
+              toRow: targetRow,
+              amount: outVal,
+              partType: part,
+              isBranch,
+              isBend,
             });
           }
         }
@@ -833,6 +958,25 @@ export function solveOptics(
     laneOutputs[2],
   ];
 
+  // Mark Row Match amplification on cells in matched rows when matchMultiplier > 1
+  if (matchedRows.length > 0 && matchMultiplier > 1) {
+    const matchedRowSet = new Set(matchedRows);
+    for (let col = 0; col < numCols; col++) {
+      for (let row = 0; row < NUM_ROWS; row++) {
+        const cell = cellTrace[col][row];
+        if (
+          cell &&
+          matchedRowSet.has(row) &&
+          !cell.blockedBySeagull &&
+          cell.outgoingLight > 0
+        ) {
+          cell.amplifiedByRowMatch = true;
+          cell.amplified = true;
+        }
+      }
+    }
+  }
+
   return {
     numCols,
     visibleParts,
@@ -841,6 +985,8 @@ export function solveOptics(
     cellIn,
     cellInputs,
     cellOut,
+    cellTrace,
+    transitions,
     wickLevel: safeWickLevel,
     baseOutputs,
     matchedRows,
@@ -1531,21 +1677,51 @@ export interface BoatLightAllocation {
   twinRemainingAfter?: [number, number];
 }
 
+export type LaneAllocationStatus =
+  | 'rescued'
+  | 'lane_cleared'
+  | 'damaged'
+  | 'fog_absorbed'
+  | 'no_light'
+  | 'already_clear';
+
 export interface LaneAllocationStep {
   uid: string;
   id?: string;
+  boatId: string;
   kind: BoatKind;
+  boatType: BoatKind;
   lane: LaneIndex;
+  orderIndex: number;
   grace: number;
+  /** Committed beam light entering this boat on this lane BEFORE it processed it. */
+  laneLightBefore: number;
+  incomingAvail: number;
+  /** Light consumed/applied toward this boat's requirement on this lane (0 when fog_absorbed). */
   delivered: number;
+  /** Light swallowed by an unsatisfied Fog Boat (`0 < incomingAvail < requiredLight`). */
+  absorbedLight: number;
+  /** Explicit per-lane allocation status separating no_light vs fog_absorbed vs damaged/cleared/rescued. */
+  status: LaneAllocationStatus;
+  /** Committed beam light remaining to continue rightward past this boat on this lane (0 if consumed or absorbed by fog). */
+  remainingAfterBoat: number;
   remainingBefore: number;
   remainingAfter: number;
+  beforeLight: number;
+  afterLight: number;
   willRescue: boolean;
+  willRescueBoat: boolean;
   laneCleared: boolean;
+  isLiner: boolean;
+  linerLaneFulfilled: boolean;
+  twinSideIndex?: 0 | 1;
   absorbedByFog?: boolean;
+  convoyUnitLight?: number;
   convoyRescuedCount?: number;
   convoyRemainingBefore?: number;
   convoyRemainingAfter?: number;
+  convoyNextBefore?: number;
+  convoyNextAfter?: number;
 }
 
 export interface LightAllocationResult {
@@ -1562,6 +1738,8 @@ export interface LightAllocationResult {
   earnedStars: number;
   totalRescued: number;
   totalBoatsRescued: number;
+  actualRescuedBoats: number;
+  rescuedGroups: number;
   rescuedUids: string[];
 }
 
@@ -1680,27 +1858,52 @@ export function allocateLightToBoats(
       });
 
     for (const boat of laneBoats) {
+      const laneLightBefore = remainingLight;
+      const orderIndex = laneOrder[laneIdx].length;
+      const resolvedBoatId = boat.id ?? boat.uid;
+
       if (boat.kind === 'liner') {
         const st = linerStates.get(boat.uid);
         if (!st) continue;
         const need = st.laneRemainingBefore[lane];
-        const delivered = Math.min(need, remainingLight);
+        const delivered = need <= 0 ? 0 : Math.min(need, remainingLight);
         const remAfter = need - delivered;
         st.laneIncoming[lane] = delivered;
         st.laneRemainingAfter[lane] = remAfter;
         remainingLight -= delivered;
         laneDeliveredTotal[lane] += delivered;
+        const stepStatus: LaneAllocationStatus =
+          need <= 0
+            ? 'already_clear'
+            : laneLightBefore <= 0
+              ? 'no_light'
+              : remAfter === 0
+                ? 'lane_cleared'
+                : 'damaged';
         laneOrder[laneIdx].push({
           uid: boat.uid,
           id: boat.id,
+          boatId: resolvedBoatId,
           kind: 'liner',
+          boatType: 'liner',
           lane: laneIdx,
+          orderIndex,
           grace: boat.grace,
+          laneLightBefore,
+          incomingAvail: laneLightBefore,
           delivered,
+          absorbedLight: 0,
+          status: stepStatus,
+          remainingAfterBoat: remainingLight,
           remainingBefore: need,
           remainingAfter: remAfter,
+          beforeLight: need,
+          afterLight: remAfter,
           willRescue: false,
+          willRescueBoat: false,
           laneCleared: remAfter === 0,
+          isLiner: true,
+          linerLaneFulfilled: remAfter === 0,
         });
         continue;
       }
@@ -1717,17 +1920,39 @@ export function allocateLightToBoats(
         st.twinLightsAfter[sideIdx] = remAfter;
         remainingLight -= delivered;
         laneDeliveredTotal[lane] += delivered;
+        const stepStatus: LaneAllocationStatus =
+          sideRem <= 0
+            ? 'already_clear'
+            : laneLightBefore <= 0
+              ? 'no_light'
+              : remAfter === 0
+                ? 'lane_cleared'
+                : 'damaged';
         laneOrder[laneIdx].push({
           uid: boat.uid,
           id: boat.id,
+          boatId: resolvedBoatId,
           kind: 'twin',
+          boatType: 'twin',
           lane: laneIdx,
+          orderIndex,
           grace: boat.grace,
+          laneLightBefore,
+          incomingAvail: laneLightBefore,
           delivered,
+          absorbedLight: 0,
+          status: stepStatus,
+          remainingAfterBoat: remainingLight,
           remainingBefore: sideRem,
           remainingAfter: remAfter,
+          beforeLight: sideRem,
+          afterLight: remAfter,
           willRescue: false,
+          willRescueBoat: false,
           laneCleared: remAfter === 0,
+          isLiner: false,
+          linerLaneFulfilled: false,
+          twinSideIndex: sideIdx,
         });
         continue;
       }
@@ -1754,6 +1979,14 @@ export function allocateLightToBoats(
           unitLight,
         );
         const convoyRescuedCount = Math.max(0, prevBoatCount - afterBoatCount);
+        const convoyNextBefore = getConvoyNextBoatRemaining(
+          remBefore,
+          unitLight,
+        );
+        const convoyNextAfter = getConvoyNextBoatRemaining(
+          remainingAfter,
+          unitLight,
+        );
         const willRescue = remainingAfter <= 0;
 
         laneDeliveredTotal[lane] += delivered;
@@ -1773,28 +2006,46 @@ export function allocateLightToBoats(
           convoyCompleted: willRescue,
           convoyRemainingBefore: prevBoatCount,
           convoyRemainingAfter: afterBoatCount,
-          convoyNextBefore: getConvoyNextBoatRemaining(remBefore, unitLight),
-          convoyNextAfter: getConvoyNextBoatRemaining(
-            remainingAfter,
-            unitLight,
-          ),
+          convoyNextBefore,
+          convoyNextAfter,
         };
         byBoat[boat.uid] = entry;
         byBoatMap.set(boat.uid, entry);
+        const stepStatus: LaneAllocationStatus = willRescue
+          ? 'rescued'
+          : laneLightBefore <= 0
+            ? 'no_light'
+            : 'damaged';
         laneOrder[laneIdx].push({
           uid: boat.uid,
           id: boat.id,
+          boatId: resolvedBoatId,
           kind: 'convoy',
+          boatType: 'convoy',
           lane: laneIdx,
+          orderIndex,
           grace: boat.grace,
+          laneLightBefore,
+          incomingAvail: laneLightBefore,
           delivered,
+          absorbedLight: 0,
+          status: stepStatus,
+          remainingAfterBoat: remainingLight,
           remainingBefore: remBefore,
           remainingAfter,
+          beforeLight: remBefore,
+          afterLight: remainingAfter,
           willRescue,
+          willRescueBoat: willRescue,
           laneCleared: willRescue,
+          isLiner: false,
+          linerLaneFulfilled: false,
+          convoyUnitLight: unitLight,
           convoyRescuedCount,
           convoyRemainingBefore: prevBoatCount,
           convoyRemainingAfter: afterBoatCount,
+          convoyNextBefore,
+          convoyNextAfter,
         });
         continue;
       }
@@ -1805,6 +2056,7 @@ export function allocateLightToBoats(
       );
 
       let delivered = 0;
+      let absorbedLight = 0;
       let remainingAfter = remBefore;
       let willRescue = false;
       let absorbedByFog = false;
@@ -1816,7 +2068,8 @@ export function allocateLightToBoats(
           willRescue = true;
           remainingLight -= remBefore;
         } else {
-          delivered = remainingLight;
+          delivered = 0;
+          absorbedLight = remainingLight;
           remainingAfter = remBefore;
           willRescue = false;
           absorbedByFog = remainingLight > 0;
@@ -1840,7 +2093,7 @@ export function allocateLightToBoats(
         remainingLight -= delivered;
       }
 
-      laneDeliveredTotal[lane] += delivered;
+      laneDeliveredTotal[lane] += isFog ? delivered + absorbedLight : delivered;
       if (willRescue) {
         rescuedUids.push(boat.uid);
         totalBoatsRescued += 1;
@@ -1848,7 +2101,7 @@ export function allocateLightToBoats(
 
       const entry: BoatLightAllocation = {
         uid: boat.uid,
-        incomingLight: delivered,
+        incomingLight: absorbedByFog ? absorbedLight : delivered,
         remainingBefore: remBefore,
         remainingAfter,
         willRescue,
@@ -1856,17 +2109,38 @@ export function allocateLightToBoats(
       };
       byBoat[boat.uid] = entry;
       byBoatMap.set(boat.uid, entry);
+      const stepKind: BoatKind = boat.kind ?? 'small';
+      const stepStatus: LaneAllocationStatus = willRescue
+        ? 'rescued'
+        : absorbedByFog
+          ? 'fog_absorbed'
+          : laneLightBefore <= 0 || delivered <= 0
+            ? 'no_light'
+            : 'damaged';
       laneOrder[laneIdx].push({
         uid: boat.uid,
         id: boat.id,
-        kind: boat.kind ?? 'small',
+        boatId: resolvedBoatId,
+        kind: stepKind,
+        boatType: stepKind,
         lane: laneIdx,
+        orderIndex,
         grace: boat.grace,
+        laneLightBefore,
+        incomingAvail: laneLightBefore,
         delivered,
+        absorbedLight,
+        status: stepStatus,
+        remainingAfterBoat: remainingLight,
         remainingBefore: remBefore,
         remainingAfter,
+        beforeLight: remBefore,
+        afterLight: remainingAfter,
         willRescue,
+        willRescueBoat: willRescue,
         laneCleared: willRescue,
+        isLiner: false,
+        linerLaneFulfilled: false,
         absorbedByFog,
       });
     }
@@ -1920,6 +2194,10 @@ export function allocateLightToBoats(
       for (const step of laneOrder[laneIdx]) {
         if (step.uid === uid) {
           step.willRescue = willRescue;
+          step.willRescueBoat = willRescue;
+          if (willRescue && step.status === 'lane_cleared') {
+            step.status = 'rescued';
+          }
         }
       }
     }
@@ -1953,6 +2231,10 @@ export function allocateLightToBoats(
       for (const step of laneOrder[laneIdx]) {
         if (step.uid === uid) {
           step.willRescue = willRescue;
+          step.willRescueBoat = willRescue;
+          if (willRescue && step.status === 'lane_cleared') {
+            step.status = 'rescued';
+          }
         }
       }
     }
@@ -1972,6 +2254,8 @@ export function allocateLightToBoats(
     earnedStars,
     totalRescued: rescuedUids.length,
     totalBoatsRescued,
+    actualRescuedBoats: totalBoatsRescued,
+    rescuedGroups: rescuedUids.length,
     rescuedUids,
   };
 }
@@ -3705,6 +3989,10 @@ export interface LaneBoatTagInput {
   line2FontPx?: number;
   fontPx: number;
   arrowFontPx?: number;
+  /** Compact priority fallback label used automatically when 3+ boats crowd a lane (✓ > ≥N > remaining). */
+  compactText?: string;
+  compactFontPx?: number;
+  compactInnerHeight?: number;
   innerHeight: number;
   borderWidth: number;
   preferredTopY: number;
@@ -3770,6 +4058,9 @@ export interface LaneBoatTagLayout {
   leaderStartX: number;
   leaderStartY: number;
   needsLeaderLine: boolean;
+  usedCompactLabel: boolean;
+  displayText: string;
+  displayFontPx: number;
   sidePref: 'center' | 'left' | 'right';
   vertSlot: 'default' | 'upper' | 'lower';
   preferredTopY: number;
@@ -3988,31 +4279,75 @@ export function computeLaneBoatTagLayouts(
       return a.boatId.localeCompare(b.boatId);
     });
 
-  const measured = sorted.map((item) => ({
-    item,
-    ...measureTagOuterBox(item, maxInnerW, measureFn),
-  }));
+  const measureItemEntry = (item: LaneBoatTagInput, useCompact: boolean) => {
+    const canCompact =
+      useCompact &&
+      typeof item.compactText === 'string' &&
+      item.compactText.length > 0 &&
+      (item.textMode !== 'single' || item.compactText !== item.text);
+    const effectiveItem: LaneBoatTagInput = canCompact
+      ? {
+          ...item,
+          textMode: 'single',
+          text: item.compactText!,
+          beforeText: undefined,
+          afterText: undefined,
+          line1Text: undefined,
+          line2Text: undefined,
+          fontPx: item.compactFontPx ?? item.fontPx,
+          innerHeight: item.compactInnerHeight ?? Math.min(item.innerHeight, 24),
+        }
+      : item;
+    return {
+      item: effectiveItem,
+      usedCompactLabel: canCompact,
+      displayText: effectiveItem.text,
+      displayFontPx: effectiveItem.fontPx,
+      ...measureTagOuterBox(effectiveItem, maxInnerW, measureFn),
+    };
+  };
+
+  const measured = sorted.map((item) => measureItemEntry(item, false));
 
   const buildLayout = (
-    m: (typeof measured)[number],
+    m: ReturnType<typeof measureItemEntry>,
     outerLeft: number,
     outerTop: number,
     sidePref: 'center' | 'left' | 'right',
     vertSlot: 'default' | 'upper' | 'lower',
     forceLeaderLine: boolean,
   ): LaneBoatTagLayout => {
-    const {item, innerW, innerH, outerW, outerH, borderW} = m;
-    const outerRight = outerLeft + outerW;
-    const outerBottom = outerTop + outerH;
-    const tagCenterX = outerLeft + outerW * 0.5;
-    const tagCenterY = outerTop + outerH * 0.5;
+    const {
+      item,
+      innerW,
+      innerH,
+      outerW,
+      outerH,
+      borderW,
+      usedCompactLabel,
+      displayText,
+      displayFontPx,
+    } = m;
+    const clampedLeft = clampVal(outerLeft, safeLeft, safeRight - outerW);
+    const effTop = getEffectiveTopForX(
+      laneBand.topBound,
+      clampedLeft,
+      outerW,
+      lane,
+      options.skyTagBounds,
+    );
+    const clampedTop = clampVal(outerTop, effTop, laneBand.bottomBound - outerH);
+    const outerRight = clampedLeft + outerW;
+    const outerBottom = clampedTop + outerH;
+    const tagCenterX = clampedLeft + outerW * 0.5;
+    const tagCenterY = clampedTop + outerH * 0.5;
     const preferredCenterY = item.preferredTopY + outerH * 0.5;
 
     const anchorX = item.boatCenterX;
     const baseHullY =
       item.hullAnchorY ?? Math.max(item.anchorY, item.boatCenterY + 6);
     const rawAnchorY =
-      outerTop > baseHullY
+      clampedTop > baseHullY
         ? baseHullY
         : vertSlot === 'lower'
           ? Math.max(baseHullY, item.anchorY)
@@ -4023,39 +4358,51 @@ export function computeLaneBoatTagLayouts(
     const vertOffset = Math.abs(tagCenterY - preferredCenterY);
     const needsLeaderLine =
       !item.isLiner &&
-      (forceLeaderLine || horizOffset > 10 || vertOffset > 12);
+      (forceLeaderLine || horizOffset > 8 || vertOffset > 10);
 
     const edgeInset = Math.min(10, outerW * 0.25);
     let leaderStartX = clampVal(
       anchorX,
-      outerLeft + edgeInset,
+      clampedLeft + edgeInset,
       outerRight - edgeInset,
     );
     let leaderStartY = outerBottom;
-    if (anchorX < outerLeft - 2 && anchorY >= outerTop - 6 && anchorY <= outerBottom + 8) {
-      leaderStartX = outerLeft;
-      leaderStartY = clampVal(anchorY, outerTop + 4, outerBottom - 4);
-    } else if (anchorX > outerRight + 2 && anchorY >= outerTop - 6 && anchorY <= outerBottom + 8) {
+    if (
+      anchorX < clampedLeft - 2 &&
+      anchorY >= clampedTop - 6 &&
+      anchorY <= outerBottom + 8
+    ) {
+      leaderStartX = clampedLeft;
+      leaderStartY = clampVal(anchorY, clampedTop + 4, outerBottom - 4);
+    } else if (
+      anchorX > outerRight + 2 &&
+      anchorY >= clampedTop - 6 &&
+      anchorY <= outerBottom + 8
+    ) {
       leaderStartX = outerRight;
-      leaderStartY = clampVal(anchorY, outerTop + 4, outerBottom - 4);
-    } else if (anchorY < outerTop) {
-      leaderStartX = clampVal(anchorX, outerLeft + edgeInset, outerRight - edgeInset);
-      leaderStartY = outerTop;
+      leaderStartY = clampVal(anchorY, clampedTop + 4, outerBottom - 4);
+    } else if (anchorY < clampedTop) {
+      leaderStartX = clampVal(
+        anchorX,
+        clampedLeft + edgeInset,
+        outerRight - edgeInset,
+      );
+      leaderStartY = clampedTop;
     }
 
     return {
       boatId: item.boatId,
       lane,
-      x: outerLeft,
-      y: outerTop,
+      x: clampedLeft,
+      y: clampedTop,
       width: outerW,
       height: outerH,
-      outerLeft,
-      outerTop,
+      outerLeft: clampedLeft,
+      outerTop: clampedTop,
       outerRight,
       outerBottom,
-      innerX: outerLeft + borderW,
-      innerY: outerTop + borderW,
+      innerX: clampedLeft + borderW,
+      innerY: clampedTop + borderW,
       innerWidth: innerW,
       innerHeight: innerH,
       borderWidth: borderW,
@@ -4064,6 +4411,9 @@ export function computeLaneBoatTagLayouts(
       leaderStartX,
       leaderStartY,
       needsLeaderLine,
+      usedCompactLabel,
+      displayText,
+      displayFontPx,
       sidePref,
       vertSlot,
       preferredTopY: item.preferredTopY,
@@ -4079,170 +4429,265 @@ export function computeLaneBoatTagLayouts(
     measured.some((m) => m.item.isLiner);
 
   if (hasLinerContext) {
-    const placedLayouts: LaneBoatTagLayout[] = [];
-    const byBoatId: Record<string, LaneBoatTagLayout> = {};
-    const hardObstacles: SkyTagRect[] = [];
-
-    if (options.linerHullRect) {
-      hardObstacles.push(options.linerHullRect);
-    }
-    if (options.linerTagRects) {
-      for (const r of options.linerTagRects) {
-        hardObstacles.push(r);
-      }
-    }
-
-    // 1. Place Liner tag(s) first directly anchored at their lane lamp position
-    const linerItems = measured.filter((m) => m.item.isLiner);
-    const otherItems = measured.filter((m) => !m.item.isLiner);
-    let linerCenterX = options.linerHullRect
-      ? (options.linerHullRect.left + options.linerHullRect.right) * 0.5
-      : options.canvasWidth * 0.5;
-
-    for (const lm of linerItems) {
-      linerCenterX = lm.item.boatCenterX;
-      const lx = clampVal(
-        lm.item.boatCenterX - lm.outerW * 0.5,
-        safeLeft,
-        safeRight - lm.outerW,
-      );
-      const effTop = getEffectiveTopForX(
-        laneBand.topBound,
-        lx,
-        lm.outerW,
-        lane,
-        options.skyTagBounds,
-      );
-      const ly = clampVal(
-        lm.item.preferredTopY,
-        effTop,
-        laneBand.bottomBound - lm.outerH,
-      );
-      const layout = buildLayout(lm, lx, ly, 'center', 'default', false);
-      placedLayouts.push(layout);
-      byBoatId[layout.boatId] = layout;
-      hardObstacles.push({
-        left: layout.outerLeft,
-        top: layout.outerTop,
-        right: layout.outerRight,
-        bottom: layout.outerBottom,
-      });
-    }
-
-    const computeOverlapArea = (
-      ax: number,
-      ay: number,
-      aw: number,
-      ah: number,
-      rect: SkyTagRect,
+    const runLinerLayoutPass = (
+      entries: Array<ReturnType<typeof measureItemEntry>>,
       hGap: number,
       vGap: number,
-    ): number => {
-      const ox =
-        Math.min(ax + aw + hGap, rect.right) - Math.max(ax, rect.left - hGap);
-      const oy =
-        Math.min(ay + ah + vGap, rect.bottom) - Math.max(ay, rect.top - vGap);
-      return ox > 0 && oy > 0 ? ox * oy : 0;
-    };
+    ) => {
+      const placedLayouts: LaneBoatTagLayout[] = [];
+      const byBoatId: Record<string, LaneBoatTagLayout> = {};
+      const hardObstacles: SkyTagRect[] = [];
+      let totalRemainingOverlap = 0;
 
-    const placedTagObstacles: SkyTagRect[] = [
-      ...(options.linerTagRects ?? []),
-      ...placedLayouts.map((l) => ({
-        left: l.outerLeft,
-        top: l.outerTop,
-        right: l.outerRight,
-        bottom: l.outerBottom,
-      })),
-    ];
+      if (options.linerHullRect) {
+        hardObstacles.push(options.linerHullRect);
+      }
+      if (options.linerTagRects) {
+        for (const r of options.linerTagRects) {
+          hardObstacles.push(r);
+        }
+      }
 
-    const hullRect = options.linerHullRect ?? null;
+      // 1. Place Liner tag(s) first directly anchored at their lane lamp position
+      const linerItems = entries.filter((m) => m.item.isLiner);
+      const otherItems = entries.filter((m) => !m.item.isLiner);
+      let linerCenterX = options.linerHullRect
+        ? (options.linerHullRect.left + options.linerHullRect.right) * 0.5
+        : options.canvasWidth * 0.5;
 
-    for (const om of otherItems) {
-      const defX = clampVal(
-        om.item.boatCenterX - om.outerW * 0.5,
-        safeLeft,
-        safeRight - om.outerW,
-      );
-      const defEffTop = getEffectiveTopForX(
-        laneBand.topBound,
-        defX,
-        om.outerW,
-        lane,
-        options.skyTagBounds,
-      );
-      const defY = clampVal(
-        om.item.preferredTopY,
-        defEffTop,
-        laneBand.bottomBound - om.outerH,
-      );
-
-      const scoreCandidate = (cx: number, cy: number) => {
+      for (const lm of linerItems) {
+        linerCenterX = lm.item.boatCenterX;
+        const lx = clampVal(
+          lm.item.boatCenterX - lm.outerW * 0.5,
+          safeLeft,
+          safeRight - lm.outerW,
+        );
         const effTop = getEffectiveTopForX(
           laneBand.topBound,
-          cx,
+          lx,
+          lm.outerW,
+          lane,
+          options.skyTagBounds,
+        );
+        const ly = clampVal(
+          lm.item.preferredTopY,
+          effTop,
+          laneBand.bottomBound - lm.outerH,
+        );
+        const layout = buildLayout(lm, lx, ly, 'center', 'default', false);
+        placedLayouts.push(layout);
+        byBoatId[layout.boatId] = layout;
+        hardObstacles.push({
+          left: layout.outerLeft,
+          top: layout.outerTop,
+          right: layout.outerRight,
+          bottom: layout.outerBottom,
+        });
+      }
+
+      const computeOverlapArea = (
+        ax: number,
+        ay: number,
+        aw: number,
+        ah: number,
+        rect: SkyTagRect,
+        gapX: number,
+        gapY: number,
+      ): number => {
+        const ox =
+          Math.min(ax + aw + gapX, rect.right) - Math.max(ax, rect.left - gapX);
+        const oy =
+          Math.min(ay + ah + gapY, rect.bottom) - Math.max(ay, rect.top - gapY);
+        return ox > 0 && oy > 0 ? ox * oy : 0;
+      };
+
+      const placedTagObstacles: SkyTagRect[] = [
+        ...(options.linerTagRects ?? []),
+        ...placedLayouts.map((l) => ({
+          left: l.outerLeft,
+          top: l.outerTop,
+          right: l.outerRight,
+          bottom: l.outerBottom,
+        })),
+      ];
+
+      const hullRect = options.linerHullRect ?? null;
+
+      for (const om of otherItems) {
+        const defX = clampVal(
+          om.item.boatCenterX - om.outerW * 0.5,
+          safeLeft,
+          safeRight - om.outerW,
+        );
+        const defEffTop = getEffectiveTopForX(
+          laneBand.topBound,
+          defX,
           om.outerW,
           lane,
           options.skyTagBounds,
         );
-        const clampedX = clampVal(cx, safeLeft, safeRight - om.outerW);
-        const clampedY = clampVal(cy, effTop, laneBand.bottomBound - om.outerH);
-        let tagOverlap = 0;
-        for (const r of placedTagObstacles) {
-          tagOverlap += computeOverlapArea(
-            clampedX,
-            clampedY,
-            om.outerW,
-            om.outerH,
-            r,
-            minHorizGap,
-            minVertGap,
-          );
-        }
-        let hullOverlap = 0;
-        if (hullRect) {
-          hullOverlap = computeOverlapArea(
-            clampedX,
-            clampedY,
-            om.outerW,
-            om.outerH,
-            hullRect,
-            4,
-            3,
-          );
-        }
-        const skyOverlap =
-          lane === 0 && options.skyTagBounds
-            ? computeOverlapArea(
-                clampedX,
-                clampedY,
-                om.outerW,
-                om.outerH,
-                options.skyTagBounds,
-                4,
-                4,
-              )
-            : 0;
-        const dist = Math.hypot(
-          clampedX + om.outerW * 0.5 - om.item.boatCenterX,
-          (clampedY - defY) * 1.35,
+        const defY = clampVal(
+          om.item.preferredTopY,
+          defEffTop,
+          laneBand.bottomBound - om.outerH,
         );
-        return {
-          x: clampedX,
-          y: clampedY,
-          totalOverlap: tagOverlap * 4 + hullOverlap * 2 + skyOverlap * 5,
-          dist,
-        };
-      };
 
-      const defEval = scoreCandidate(defX, defY);
-      if (defEval.totalOverlap <= 0.01) {
+        const scoreCandidate = (cx: number, cy: number) => {
+          const effTop = getEffectiveTopForX(
+            laneBand.topBound,
+            cx,
+            om.outerW,
+            lane,
+            options.skyTagBounds,
+          );
+          const clampedX = clampVal(cx, safeLeft, safeRight - om.outerW);
+          const clampedY = clampVal(
+            cy,
+            effTop,
+            laneBand.bottomBound - om.outerH,
+          );
+          let tagOverlap = 0;
+          for (const r of placedTagObstacles) {
+            tagOverlap += computeOverlapArea(
+              clampedX,
+              clampedY,
+              om.outerW,
+              om.outerH,
+              r,
+              hGap,
+              vGap,
+            );
+          }
+          let hullOverlap = 0;
+          if (hullRect) {
+            hullOverlap = computeOverlapArea(
+              clampedX,
+              clampedY,
+              om.outerW,
+              om.outerH,
+              hullRect,
+              4,
+              3,
+            );
+          }
+          const skyOverlap =
+            lane === 0 && options.skyTagBounds
+              ? computeOverlapArea(
+                  clampedX,
+                  clampedY,
+                  om.outerW,
+                  om.outerH,
+                  options.skyTagBounds,
+                  4,
+                  4,
+                )
+              : 0;
+          const dist = Math.hypot(
+            clampedX + om.outerW * 0.5 - om.item.boatCenterX,
+            (clampedY - defY) * 1.35,
+          );
+          return {
+            x: clampedX,
+            y: clampedY,
+            tagOverlap,
+            totalOverlap: tagOverlap * 4 + hullOverlap * 2 + skyOverlap * 5,
+            dist,
+          };
+        };
+
+        const defEval = scoreCandidate(defX, defY);
+        if (defEval.totalOverlap <= 0.01) {
+          const layout = buildLayout(
+            om,
+            defEval.x,
+            defEval.y,
+            'center',
+            'default',
+            false,
+          );
+          placedLayouts.push(layout);
+          byBoatId[layout.boatId] = layout;
+          placedTagObstacles.push({
+            left: layout.outerLeft,
+            top: layout.outerTop,
+            right: layout.outerRight,
+            bottom: layout.outerBottom,
+          });
+          continue;
+        }
+
+        let minObsLeft = Infinity;
+        let maxObsRight = -Infinity;
+        for (const r of hardObstacles) {
+          if (r.left < minObsLeft) minObsLeft = r.left;
+          if (r.right > maxObsRight) maxObsRight = r.right;
+        }
+        if (!Number.isFinite(minObsLeft)) {
+          minObsLeft = linerCenterX - 30;
+          maxObsRight = linerCenterX + 30;
+        }
+
+        const preferLeft = om.item.boatCenterX <= linerCenterX;
+        const leftClearX = minObsLeft - hGap - om.outerW;
+        const rightClearX = maxObsRight + hGap;
+        const primaryX = preferLeft ? leftClearX : rightClearX;
+        const secondaryX = preferLeft ? rightClearX : leftClearX;
+
+        const ySlots = [
+          defY,
+          laneBand.topBound,
+          laneBand.bottomBound - om.outerH,
+          (laneBand.topBound + laneBand.bottomBound - om.outerH) * 0.5,
+        ];
+
+        const xSlots: number[] = [primaryX, secondaryX];
+        for (const r of placedTagObstacles) {
+          xSlots.push(r.left - hGap - om.outerW);
+          xSlots.push(r.right + hGap);
+        }
+        xSlots.push(
+          safeLeft,
+          safeRight - om.outerW,
+          defX - om.outerW * 0.85,
+          defX + om.outerW * 0.85,
+          defX,
+        );
+
+        let best = defEval;
+        let bestSide: 'left' | 'right' | 'center' = preferLeft
+          ? 'left'
+          : 'right';
+        let bestVert: 'default' | 'upper' | 'lower' = 'default';
+
+        for (const cx of xSlots) {
+          for (let yi = 0; yi < ySlots.length; yi++) {
+            const cy = ySlots[yi];
+            const cand = scoreCandidate(cx, cy);
+            const isBetterOverlap = cand.totalOverlap < best.totalOverlap - 0.5;
+            const isSameOverlapCloser =
+              Math.abs(cand.totalOverlap - best.totalOverlap) <= 0.5 &&
+              cand.dist < best.dist - 0.5;
+            if (isBetterOverlap || isSameOverlapCloser) {
+              best = cand;
+              bestSide =
+                cand.x + om.outerW * 0.5 < om.item.boatCenterX - 2
+                  ? 'left'
+                  : cand.x + om.outerW * 0.5 > om.item.boatCenterX + 2
+                    ? 'right'
+                    : 'center';
+              bestVert = yi === 1 ? 'upper' : yi === 2 ? 'lower' : 'default';
+            }
+          }
+        }
+
+        totalRemainingOverlap += best.tagOverlap;
         const layout = buildLayout(
           om,
-          defEval.x,
-          defEval.y,
-          'center',
-          'default',
-          false,
+          best.x,
+          best.y,
+          bestSide,
+          bestVert,
+          true,
         );
         placedLayouts.push(layout);
         byBoatId[layout.boatId] = layout;
@@ -4252,86 +4697,30 @@ export function computeLaneBoatTagLayouts(
           right: layout.outerRight,
           bottom: layout.outerBottom,
         });
-        continue;
       }
 
-      // Build clean candidate slots outside the Liner hull + Liner tag + placed tags
-      let minObsLeft = Infinity;
-      let maxObsRight = -Infinity;
-      for (const r of hardObstacles) {
-        if (r.left < minObsLeft) minObsLeft = r.left;
-        if (r.right > maxObsRight) maxObsRight = r.right;
-      }
-      if (!Number.isFinite(minObsLeft)) {
-        minObsLeft = linerCenterX - 30;
-        maxObsRight = linerCenterX + 30;
-      }
+      placedLayouts.sort((a, b) => a.outerLeft - b.outerLeft);
+      return {layouts: placedLayouts, byBoatId, totalRemainingOverlap};
+    };
 
-      const preferLeft = om.item.boatCenterX <= linerCenterX;
-      const leftClearX = minObsLeft - minHorizGap - om.outerW;
-      const rightClearX = maxObsRight + minHorizGap;
-      const primaryX = preferLeft ? leftClearX : rightClearX;
-      const secondaryX = preferLeft ? rightClearX : leftClearX;
-
-      const ySlots = [
-        defY,
-        laneBand.topBound,
-        laneBand.bottomBound - om.outerH,
-        (laneBand.topBound + laneBand.bottomBound - om.outerH) * 0.5,
-      ];
-
-      const xSlots: number[] = [primaryX, secondaryX];
-      for (const r of placedTagObstacles) {
-        xSlots.push(r.left - minHorizGap - om.outerW);
-        xSlots.push(r.right + minHorizGap);
-      }
-      xSlots.push(defX - om.outerW * 0.85, defX + om.outerW * 0.85, defX);
-
-      let best = defEval;
-      let bestSide: 'left' | 'right' | 'center' = preferLeft ? 'left' : 'right';
-      let bestVert: 'default' | 'upper' | 'lower' = 'default';
-
-      for (const cx of xSlots) {
-        for (let yi = 0; yi < ySlots.length; yi++) {
-          const cy = ySlots[yi];
-          const cand = scoreCandidate(cx, cy);
-          const isBetterOverlap = cand.totalOverlap < best.totalOverlap - 0.5;
-          const isSameOverlapCloser =
-            Math.abs(cand.totalOverlap - best.totalOverlap) <= 0.5 &&
-            cand.dist < best.dist - 0.5;
-          if (isBetterOverlap || isSameOverlapCloser) {
-            best = cand;
-            bestSide =
-              cand.x + om.outerW * 0.5 < om.item.boatCenterX - 2
-                ? 'left'
-                : cand.x + om.outerW * 0.5 > om.item.boatCenterX + 2
-                  ? 'right'
-                  : 'center';
-            bestVert = yi === 1 ? 'upper' : yi === 2 ? 'lower' : 'default';
-          }
-        }
-      }
-
-      const layout = buildLayout(
-        om,
-        best.x,
-        best.y,
-        bestSide,
-        bestVert,
-        true,
+    let linerPass = runLinerLayoutPass(measured, minHorizGap, minVertGap);
+    if (measured.length >= 3 && linerPass.totalRemainingOverlap > 0.5) {
+      const compactMeasured = sorted.map((item) => measureItemEntry(item, true));
+      const compactPass = runLinerLayoutPass(
+        compactMeasured,
+        Math.max(3, minHorizGap - 2),
+        Math.max(3, minVertGap - 1),
       );
-      placedLayouts.push(layout);
-      byBoatId[layout.boatId] = layout;
-      placedTagObstacles.push({
-        left: layout.outerLeft,
-        top: layout.outerTop,
-        right: layout.outerRight,
-        bottom: layout.outerBottom,
-      });
+      if (compactPass.totalRemainingOverlap <= linerPass.totalRemainingOverlap) {
+        linerPass = compactPass;
+      }
     }
 
-    placedLayouts.sort((a, b) => a.outerLeft - b.outerLeft);
-    return {layouts: placedLayouts, byBoatId, nextBindings};
+    return {
+      layouts: linerPass.layouts,
+      byBoatId: linerPass.byBoatId,
+      nextBindings,
+    };
   }
 
   // Default centered-above-sail positions for all items
@@ -4667,77 +5056,253 @@ export function computeLaneBoatTagLayouts(
     return {layouts: finalLayouts, byBoatId, nextBindings};
   }
 
-  // Fallback for 3+ boats in the same lane: alternate upper/lower within the lane band
-  const layouts: LaneBoatTagLayout[] = [];
-  const byBoatId: Record<string, LaneBoatTagLayout> = {};
-  for (let i = 0; i < measured.length; i++) {
-    const m = measured[i];
-    const slot: 'upper' | 'lower' = i % 2 === 0 ? 'upper' : 'lower';
-    let x = clampVal(
-      m.item.boatCenterX - m.outerW * 0.5,
-      safeLeft,
-      safeRight - m.outerW,
-    );
-    const effTop = getEffectiveTopForX(
-      laneBand.topBound,
-      x,
-      m.outerW,
-      lane,
-      options.skyTagBounds,
-    );
-    const maxUpper = laneBand.bottomBound - m.outerH * 2 - minVertGap;
-    let y =
-      slot === 'upper'
-        ? clampVal(m.item.preferredTopY, effTop, Math.max(effTop, maxUpper))
-        : Math.min(
-            laneBand.bottomBound - m.outerH,
-            effTop + m.outerH + minVertGap,
-          );
+  // Smart 3+ boat crowded-lane placement solver:
+  // 1) Tries 2-row staggered sweep strictly inside [safeLeft, safeRight] x [laneBand.topBound, laneBand.bottomBound].
+  // 2) If full labels collide or overflow horizontally/vertically, automatically switches the lane's tags
+  //    to compact priority labels (✓ > ≥N > remaining) and re-solves cleanly!
+  const solveCrowdedLane = (
+    entries: Array<ReturnType<typeof measureItemEntry>>,
+    hGap: number,
+    vGap: number,
+  ): {layouts: LaneBoatTagLayout[]; hasCollision: boolean; maxShift: number} => {
+    const computeMaxShift = (ls: readonly LaneBoatTagLayout[]): number => {
+      let maxS = 0;
+      for (const l of ls) {
+        const s = Math.abs(l.outerLeft + l.width * 0.5 - l.anchorX);
+        if (s > maxS) maxS = s;
+      }
+      return maxS;
+    };
+    const sweepRowX = (
+      rowIndices: number[],
+      gap: number,
+    ): {xs: Map<number, number>; overflow: boolean} => {
+      const xs = new Map<number, number>();
+      if (rowIndices.length === 0) return {xs, overflow: false};
 
-    for (const prev of layouts) {
-      if (
-        boxesOverlap(
+      const rawXs = rowIndices.map((idx) =>
+        clampVal(
+          entries[idx].item.boatCenterX - entries[idx].outerW * 0.5,
+          safeLeft,
+          safeRight - entries[idx].outerW,
+        ),
+      );
+
+      // Forward sweep left-to-right to enforce minimum gap
+      for (let k = 1; k < rowIndices.length; k++) {
+        const prevRight = rawXs[k - 1] + entries[rowIndices[k - 1]].outerW + gap;
+        if (rawXs[k] < prevRight) {
+          rawXs[k] = prevRight;
+        }
+      }
+
+      // Backward sweep right-to-left if rightmost tag exceeds safeRight
+      const lastIdx = rowIndices.length - 1;
+      const lastRight = rawXs[lastIdx] + entries[rowIndices[lastIdx]].outerW;
+      if (lastRight > safeRight) {
+        rawXs[lastIdx] = safeRight - entries[rowIndices[lastIdx]].outerW;
+        for (let k = lastIdx - 1; k >= 0; k--) {
+          const maxAllowed = rawXs[k + 1] - gap - entries[rowIndices[k]].outerW;
+          if (rawXs[k] > maxAllowed) {
+            rawXs[k] = maxAllowed;
+          }
+        }
+      }
+
+      // Re-clamp leftmost into safeLeft and detect any unavoidable horizontal overflow
+      let overflow = false;
+      if (rawXs[0] < safeLeft - 0.5) {
+        overflow = true;
+        rawXs[0] = safeLeft;
+        for (let k = 1; k < rowIndices.length; k++) {
+          const prevRight =
+            rawXs[k - 1] + entries[rowIndices[k - 1]].outerW + gap;
+          if (rawXs[k] < prevRight) {
+            rawXs[k] = Math.min(
+              safeRight - entries[rowIndices[k]].outerW,
+              prevRight,
+            );
+          }
+        }
+      }
+
+      for (let k = 0; k < rowIndices.length; k++) {
+        const idx = rowIndices[k];
+        const cx = clampVal(rawXs[k], safeLeft, safeRight - entries[idx].outerW);
+        xs.set(idx, cx);
+        if (k > 0) {
+          const prevIdx = rowIndices[k - 1];
+          const prevX = xs.get(prevIdx) ?? safeLeft;
+          if (cx < prevX + entries[prevIdx].outerW + gap - 0.5) {
+            overflow = true;
+          }
+        }
+      }
+
+      return {xs, overflow};
+    };
+
+    const upperIndices: number[] = [];
+    const lowerIndices: number[] = [];
+    for (let i = 0; i < entries.length; i++) {
+      if (i % 2 === 0) upperIndices.push(i);
+      else lowerIndices.push(i);
+    }
+
+    // First try single-row horizontal sweep if all fit comfortably on one row
+    const allIndices = entries.map((_, i) => i);
+    const singleRowSweep = sweepRowX(allIndices, hGap);
+    if (!singleRowSweep.overflow) {
+      let maxShift = 0;
+      const singleLayouts: LaneBoatTagLayout[] = [];
+      for (let i = 0; i < entries.length; i++) {
+        const m = entries[i];
+        const x = singleRowSweep.xs.get(i) ?? safeLeft;
+        const effTop = getEffectiveTopForX(
+          laneBand.topBound,
           x,
-          y,
           m.outerW,
-          m.outerH,
-          prev.outerLeft,
-          prev.outerTop,
-          prev.width,
-          prev.height,
-          minHorizGap,
-          minVertGap,
-        )
-      ) {
-        const shiftedX = Math.min(
-          safeRight - m.outerW,
-          prev.outerRight + minHorizGap,
+          lane,
+          options.skyTagBounds,
         );
-        if (shiftedX >= prev.outerRight + minHorizGap - 0.5) {
-          x = shiftedX;
-        } else {
-          y = clampVal(
-            prev.outerBottom + minVertGap,
-            effTop,
-            laneBand.bottomBound - m.outerH,
-          );
+        const y = clampVal(
+          m.item.preferredTopY,
+          effTop,
+          laneBand.bottomBound - m.outerH,
+        );
+        const shift = Math.abs(x + m.outerW * 0.5 - m.item.boatCenterX);
+        if (shift > maxShift) maxShift = shift;
+        singleLayouts.push(
+          buildLayout(
+            m,
+            x,
+            y,
+            x + m.outerW * 0.5 < m.item.boatCenterX - 2
+              ? 'left'
+              : x + m.outerW * 0.5 > m.item.boatCenterX + 2
+                ? 'right'
+                : 'center',
+            'default',
+            shift > 8,
+          ),
+        );
+      }
+      if (maxShift <= Math.max(maxHorizShift * 1.45, 28)) {
+        return {
+          layouts: singleLayouts,
+          hasCollision: false,
+          maxShift: computeMaxShift(singleLayouts),
+        };
+      }
+    }
+
+    // 2-row staggered upper / lower sweep inside the lane's vertical band
+    const upperSweep = sweepRowX(upperIndices, hGap);
+    const lowerSweep = sweepRowX(lowerIndices, hGap);
+    let hasCollision = upperSweep.overflow || lowerSweep.overflow;
+
+    const maxUpperH = upperIndices.reduce(
+      (acc, i) => Math.max(acc, entries[i].outerH),
+      20,
+    );
+    const maxLowerH = lowerIndices.reduce(
+      (acc, i) => Math.max(acc, entries[i].outerH),
+      20,
+    );
+
+    const layouts: LaneBoatTagLayout[] = [];
+    for (let i = 0; i < entries.length; i++) {
+      const m = entries[i];
+      const slot: 'upper' | 'lower' = i % 2 === 0 ? 'upper' : 'lower';
+      const x =
+        slot === 'upper'
+          ? (upperSweep.xs.get(i) ?? safeLeft)
+          : (lowerSweep.xs.get(i) ?? safeLeft);
+      const effTop = getEffectiveTopForX(
+        laneBand.topBound,
+        x,
+        m.outerW,
+        lane,
+        options.skyTagBounds,
+      );
+      const upperMaxY = Math.max(
+        effTop,
+        laneBand.bottomBound - maxLowerH - vGap - m.outerH,
+      );
+      const upperY = clampVal(
+        Math.min(m.item.preferredTopY, upperMaxY),
+        effTop,
+        upperMaxY,
+      );
+      const lowerY = clampVal(
+        Math.max(effTop + maxUpperH + vGap, laneBand.bottomBound - m.outerH),
+        effTop,
+        laneBand.bottomBound - m.outerH,
+      );
+      const y = slot === 'upper' ? upperY : lowerY;
+      const sidePref: 'left' | 'right' | 'center' =
+        x + m.outerW * 0.5 < m.item.boatCenterX - 2
+          ? 'left'
+          : x + m.outerW * 0.5 > m.item.boatCenterX + 2
+            ? 'right'
+            : 'center';
+      layouts.push(buildLayout(m, x, y, sidePref, slot, true));
+    }
+
+    // Verify pairwise non-overlap across both rows
+    for (let i = 0; i < layouts.length && !hasCollision; i++) {
+      for (let j = i + 1; j < layouts.length; j++) {
+        const a = layouts[i];
+        const b = layouts[j];
+        if (
+          boxesOverlap(
+            a.outerLeft,
+            a.outerTop,
+            a.width,
+            a.height,
+            b.outerLeft,
+            b.outerTop,
+            b.width,
+            b.height,
+            Math.max(2, hGap - 1),
+            Math.max(2, vGap - 1),
+          )
+        ) {
+          hasCollision = true;
+          break;
         }
       }
     }
 
-    const layout = buildLayout(
-      m,
-      x,
-      y,
-      i === 0 ? 'left' : i === measured.length - 1 ? 'right' : 'center',
-      slot,
-      true,
+    return {layouts, hasCollision, maxShift: computeMaxShift(layouts)};
+  };
+
+  let solvedCrowded = solveCrowdedLane(measured, minHorizGap, minVertGap);
+  const crowdShiftThreshold = Math.max(maxHorizShift * 1.6, 32);
+  if (
+    solvedCrowded.hasCollision ||
+    solvedCrowded.maxShift > crowdShiftThreshold
+  ) {
+    const compactMeasured = sorted.map((item) => measureItemEntry(item, true));
+    const compactSolved = solveCrowdedLane(
+      compactMeasured,
+      Math.max(3, minHorizGap - 2),
+      Math.max(3, minVertGap - 1),
     );
-    layouts.push(layout);
-    byBoatId[layout.boatId] = layout;
+    if (
+      solvedCrowded.hasCollision ||
+      (!compactSolved.hasCollision &&
+        compactSolved.maxShift < solvedCrowded.maxShift - 3)
+    ) {
+      solvedCrowded = compactSolved;
+    }
   }
 
-  return {layouts, byBoatId, nextBindings};
+  const byBoatId: Record<string, LaneBoatTagLayout> = {};
+  for (const l of solvedCrowded.layouts) {
+    byBoatId[l.boatId] = l;
+  }
+  return {layouts: solvedCrowded.layouts, byBoatId, nextBindings};
 }
 
 // ============================================================================
@@ -4828,6 +5393,8 @@ export interface ShineCommitResult {
   nextNightCoinsEarned: number;
   rescuedThisTurn: number;
   rescuedGroupCount: number;
+  actualRescuedBoats: number;
+  rescuedGroups: number;
   rescuedCargoCount: number;
   cargoChoices: OpticalPartId[];
   nextCargoSeqInAttempt: number;
@@ -5128,6 +5695,8 @@ export function commitShineIrradiation(
     nextNightCoinsEarned: input.nightCoinsEarned + earnedCoins,
     rescuedThisTurn: actualRescuedBoats,
     rescuedGroupCount: rescuedBoats.length,
+    actualRescuedBoats,
+    rescuedGroups: rescuedBoats.length,
     rescuedCargoCount,
     cargoChoices,
     nextCargoSeqInAttempt,

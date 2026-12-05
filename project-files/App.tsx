@@ -33,14 +33,20 @@ import {
   LANE_SYMBOLS,
   LighthouseSvg,
   OutputWindowSvg,
+  PerimeterConduitsSvg,
   PilotFlameSvg,
   SEA_LANE_Y_FRACTIONS,
   computeLighthouseGeometry,
   drawFogAbsorptionPuff,
   drawFogBoatMistBack,
   drawFogBoatMistFront,
+  drawOceanLinerCabinDecks,
+  type OceanLinerDeckVisualState,
 } from './LighthouseSvgs';
-import OpticalPartIcon, {SeagullSvg} from './OpticalPartIcon';
+import OpticalPartIcon, {
+  SeagullSvg,
+  getOpticalPartValueBadge,
+} from './OpticalPartIcon';
 import {IMAGE_ASSETS_MANIFEST} from './assets';
 import {
   PLAYABLE_FINAL_NIGHT,
@@ -62,6 +68,7 @@ import {
   BestRecord,
   BoatKind,
   CURRENT_SAVE_VERSION,
+  DEFAULT_SLOTS_PER_REEL,
   DEFAULT_SPRINGS_MAX,
   DEFAULT_WICK_LEVEL,
   GameMode,
@@ -196,6 +203,9 @@ import {
   formatFailureStipend,
   formatFullPartDetails,
   formatLaneAllocationOrderLine,
+  formatLaneAllocationStepRow,
+  formatLanePanelHeader,
+  formatLinerSummaryLaneRow,
   formatLockAria,
   formatLockButtonLabel,
   formatOceanLinerTurnsLeft,
@@ -217,6 +227,7 @@ import {
   formatSetSailNightButton,
   formatSfxToggle,
   formatShineCost,
+  formatShineResultText,
   formatShopInsufficientFeedback,
   formatSpinCost,
   formatSpringsLabel,
@@ -225,7 +236,9 @@ import {
   formatTrustAria,
   formatTurnLabel,
   formatUpgradeConfirmPrompt,
+  formatVictorySubtitle,
   formatVoyageRetriesCount,
+  formatWorkshopConfirmPlaceShort,
   formatWorkshopConfirmReplaceShort,
   formatWorkshopConfirmUpgradeShort,
   formatWorkshopIdleLastNightLine,
@@ -236,9 +249,11 @@ import {
   formatWorkshopWickSpringsBadge,
   getBoatName,
   getBoatRuleSummary,
+  getListBoatName,
   getSeagullArrivedText,
   getSeagullFlewText,
   getSeagullRuleText,
+  getShortBoatLabel,
   saveLanguagePreference,
 } from './i18n';
 import BackgroundMusic from './utils/BackgroundMusic';
@@ -575,6 +590,7 @@ const CoinIcon: React.FC<{size?: number; className?: string}> = ({
     viewBox="0 0 24 24"
     fill="none"
     aria-hidden="true"
+    data-coin-icon="true"
     className={`shrink-0 ${className}`}>
     <circle
       cx="12"
@@ -907,24 +923,133 @@ function normalizeArrayLen<T>(
   return Array.from({length: len}, (_, i) => arr?.[i] ?? fill);
 }
 
-const SHINE_OUTPUT_END_MS = 200;
-const SHINE_LENS_START_MS = 130;
-const SHINE_LENS_PEAK_END_MS = 340;
-const SHINE_SEA_START_MS = 220;
-const SHINE_SEA_END_MS = 620;
-const SHINE_TOTAL_DEFAULT_MS = 840;
+// Normalized 3-Stage Shine Timeline (total ~920ms):
+// Stage 1 (Reels left->right):   0.00 -> 0.42
+// Stage 2 (Perimeter Conduits):  0.34 -> 0.58 (overlaps Stage 1 exit & Stage 3 ignition)
+// Stage 3 (Lenses -> Sea/Boats): 0.52 -> 1.00
+const SHINE_TOTAL_DEFAULT_MS = 920;
+const SHINE_STAGE1_END = 0.42;
+const SHINE_STAGE2_START = 0.34;
+const SHINE_STAGE3_START = 0.52;
+const SHINE_SEA_SWEEP_END = 0.94;
+const LINER_CASCADE_DURATION_MS = 230;
+const LINER_ALL_LIT_HOLD_MS = 250;
+const LINER_PARTIAL_SHIMMER_MS = 280;
+
+function getReelColCenterProgress(col: number, numCols: number): number {
+  const safeCols = Math.max(1, numCols);
+  return 0.045 + ((col + 0.5) / safeCols) * 0.335;
+}
+
+function computeCellBoostFlash(
+  shineProgress: number,
+  col: number,
+  numCols: number,
+  amplified: boolean,
+): number {
+  if (!amplified || shineProgress < 0) return 0;
+  const center = getReelColCenterProgress(col, numCols);
+  const lead = 0.032;
+  const trail = 0.115;
+  if (shineProgress < center - lead || shineProgress > center + trail) {
+    return 0;
+  }
+  if (shineProgress <= center) {
+    return (shineProgress - (center - lead)) / lead;
+  }
+  return Math.max(0, 1 - Math.pow((shineProgress - center) / trail, 1.35));
+}
+
+function clampLogBeamScale(amount: number): number {
+  return Math.min(1, Math.log10(Math.max(1, amount)) / 3.3);
+}
+
+function buildRoundedOrthogonalPath(
+  pts: ReadonlyArray<{x: number; y: number}>,
+  radius = 5,
+): string {
+  if (pts.length < 2) return '';
+  // Deduplicate consecutive identical points
+  const clean: Array<{x: number; y: number}> = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const prev = clean[clean.length - 1];
+    if (Math.hypot(pts[i].x - prev.x, pts[i].y - prev.y) > 0.5) {
+      clean.push(pts[i]);
+    }
+  }
+  if (clean.length < 2) return '';
+  if (clean.length === 2) {
+    return `M ${clean[0].x.toFixed(1)} ${clean[0].y.toFixed(1)} L ${clean[1].x.toFixed(1)} ${clean[1].y.toFixed(1)}`;
+  }
+
+  let d = `M ${clean[0].x.toFixed(1)} ${clean[0].y.toFixed(1)}`;
+  for (let i = 1; i < clean.length - 1; i++) {
+    const prev = clean[i - 1];
+    const curr = clean[i];
+    const next = clean[i + 1];
+    const dx1 = curr.x - prev.x;
+    const dy1 = curr.y - prev.y;
+    const len1 = Math.hypot(dx1, dy1);
+    const dx2 = next.x - curr.x;
+    const dy2 = next.y - curr.y;
+    const len2 = Math.hypot(dx2, dy2);
+    if (len1 < 0.5 || len2 < 0.5) {
+      d += ` L ${curr.x.toFixed(1)} ${curr.y.toFixed(1)}`;
+      continue;
+    }
+    const r = Math.min(radius, len1 * 0.45, len2 * 0.45);
+    const sx = curr.x - (dx1 / len1) * r;
+    const sy = curr.y - (dy1 / len1) * r;
+    const ex = curr.x + (dx2 / len2) * r;
+    const ey = curr.y + (dy2 / len2) * r;
+    d += ` L ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${curr.x.toFixed(1)} ${curr.y.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`;
+  }
+  const last = clean[clean.length - 1];
+  d += ` L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`;
+  return d;
+}
+
+interface ShineBoatHit {
+  boatId: string;
+  uid: string;
+  kind: BoatKind;
+  lane: 0 | 1 | 2;
+  x: number;
+  laneLightBefore: number;
+  delivered: number;
+  remainingAfterBoat: number;
+  willRescue: boolean;
+  absorbedByFog: boolean;
+  isLiner: boolean;
+  linerLaneFulfilled: boolean;
+}
+
+interface LinerShineSnapshot {
+  uid: string;
+  beforeLinerLights: [number, number, number];
+  afterLinerLights: [number, number, number];
+  deliveredPerLane: [number, number, number];
+  completingDecks: [boolean, boolean, boolean];
+  partialHitDecks: [boolean, boolean, boolean];
+  completingAllNow: boolean;
+  laneHitAtMs: [number | null, number | null, number | null];
+}
 
 interface ShineAnimationState {
   elapsedMs: number;
   durationMs: number;
+  progress: number; // 0..1 normalized timeline
+  optics: OpticsSolution;
   laneOutputs: [number, number, number];
   allocation: LightAllocationResult;
+  laneBoatHits: [ShineBoatHit[], ShineBoatHit[], ShineBoatHit[]];
   laneStopX: [number, number, number];
   boatHitAtMs: Record<string, number>;
   linerLaneHitAtMs: Record<
     string,
     [number | null, number | null, number | null]
   >;
+  linerSnapshots: Record<string, LinerShineSnapshot>;
   twinSideHitAtMs: Record<string, [number | null, number | null]>;
   surplusTriggered: [boolean, boolean, boolean];
   linerResonanceTriggered: Record<string, boolean>;
@@ -959,14 +1084,14 @@ interface SurplusPopEffect {
 
 function computeShinePhaseIntensities(
   active: boolean,
-  elapsedMs: number,
+  progress: number,
   laneOutputs: readonly [number, number, number],
 ): {
   outputGlow: [number, number, number];
   conduitGlow: [number, number, number];
   lensGlow: [number, number, number];
 } {
-  if (!active || elapsedMs < 0) {
+  if (!active || progress < 0) {
     return {
       outputGlow: [0, 0, 0],
       conduitGlow: [0, 0, 0],
@@ -974,45 +1099,36 @@ function computeShinePhaseIntensities(
     };
   }
 
+  const p = Math.max(0, Math.min(1, progress));
+
+  // Output Window pulses brightly as Stage 1 arrives (~0.34 -> 0.56) and softly recedes
   let outBase = 0;
-  if (elapsedMs <= 55) {
-    outBase = elapsedMs / 55;
-  } else if (elapsedMs <= SHINE_OUTPUT_END_MS) {
+  if (p >= SHINE_STAGE2_START && p <= 0.41) {
+    outBase = (p - SHINE_STAGE2_START) / (0.41 - SHINE_STAGE2_START);
+  } else if (p > 0.41 && p <= 0.52) {
     outBase = 1;
-  } else if (elapsedMs <= SHINE_LENS_PEAK_END_MS) {
-    outBase =
-      1 -
-      0.68 *
-        ((elapsedMs - SHINE_OUTPUT_END_MS) /
-          (SHINE_LENS_PEAK_END_MS - SHINE_OUTPUT_END_MS));
-  } else if (elapsedMs <= 640) {
-    outBase = 0.32;
-  } else if (elapsedMs <= 800) {
-    outBase = 0.32 * (1 - (elapsedMs - 640) / 160);
+  } else if (p > 0.52 && p <= 0.82) {
+    outBase = Math.max(0, 1 - (p - 0.52) / 0.3);
   }
 
+  // Conduit intake socket lights up as Stage 2 pulse arrives at the Lighthouse wall (~0.48 -> 0.78)
   let conduitBase = 0;
-  if (elapsedMs >= 50 && elapsedMs <= 135) {
-    conduitBase = (elapsedMs - 50) / 85;
-  } else if (elapsedMs > 135 && elapsedMs <= 240) {
+  if (p >= 0.46 && p <= 0.55) {
+    conduitBase = (p - 0.46) / 0.09;
+  } else if (p > 0.55 && p <= 0.66) {
     conduitBase = 1;
-  } else if (elapsedMs > 240 && elapsedMs <= 640) {
-    conduitBase = 0.45;
-  } else if (elapsedMs > 640 && elapsedMs <= 800) {
-    conduitBase = 0.45 * (1 - (elapsedMs - 640) / 160);
+  } else if (p > 0.66 && p <= 0.88) {
+    conduitBase = Math.max(0, 1 - (p - 0.66) / 0.22);
   }
 
+  // Stage 3 Lighthouse Lens ignites the instant the conduit pulse arrives (~0.52 -> 1.00)
   let lensBase = 0;
-  if (elapsedMs >= SHINE_LENS_START_MS && elapsedMs <= 200) {
-    lensBase = (elapsedMs - SHINE_LENS_START_MS) / (200 - SHINE_LENS_START_MS);
-  } else if (elapsedMs > 200 && elapsedMs <= SHINE_LENS_PEAK_END_MS) {
-    lensBase =
-      1 - 0.28 * ((elapsedMs - 200) / (SHINE_LENS_PEAK_END_MS - 200));
-  } else if (elapsedMs > SHINE_LENS_PEAK_END_MS && elapsedMs <= 640) {
-    lensBase =
-      0.72 * (1 - 0.42 * ((elapsedMs - SHINE_LENS_PEAK_END_MS) / 300));
-  } else if (elapsedMs > 640 && elapsedMs <= 800) {
-    lensBase = 0.4176 * (1 - (elapsedMs - 640) / 160);
+  if (p >= SHINE_STAGE3_START && p <= 0.58) {
+    lensBase = (p - SHINE_STAGE3_START) / (0.58 - SHINE_STAGE3_START);
+  } else if (p > 0.58 && p <= 0.8) {
+    lensBase = 1 - 0.18 * ((p - 0.58) / 0.22);
+  } else if (p > 0.8) {
+    lensBase = Math.max(0, 0.82 * (1 - (p - 0.8) / 0.2));
   }
 
   const m0 = (laneOutputs[0] ?? 0) > 0 ? 1 : 0;
@@ -1026,61 +1142,54 @@ function computeShinePhaseIntensities(
   };
 }
 
-function computeLaneStopX(
-  lane: 0 | 1 | 2,
-  outPower: number,
-  boats: readonly ActiveBoat[],
+function buildShineLaneBoatHits(
+  driftingBoats: readonly ActiveBoat[],
   allocation: LightAllocationResult,
+  L: SeaLayout,
+): [ShineBoatHit[], ShineBoatHit[], ShineBoatHit[]] {
+  const byUid = new Map(driftingBoats.map((b) => [b.uid, b]));
+  const result: [ShineBoatHit[], ShineBoatHit[], ShineBoatHit[]] = [[], [], []];
+  for (const laneIdx of [0, 1, 2] as const) {
+    const steps = allocation.laneOrder[laneIdx] ?? [];
+    for (const step of steps) {
+      const boat = byUid.get(step.uid);
+      const x = boat ? boat.x : L.graceToX(step.grace);
+      result[laneIdx].push({
+        boatId: step.id ?? step.uid,
+        uid: step.uid,
+        kind: step.kind,
+        lane: laneIdx,
+        x,
+        laneLightBefore: step.laneLightBefore,
+        delivered: step.delivered,
+        remainingAfterBoat: step.remainingAfterBoat,
+        willRescue: step.willRescue,
+        absorbedByFog: Boolean(step.absorbedByFog),
+        isLiner: step.isLiner,
+        linerLaneFulfilled: step.linerLaneFulfilled,
+      });
+    }
+  }
+  return result;
+}
+
+function computeLaneStopXFromHits(
+  outPower: number,
+  hits: readonly ShineBoatHit[],
+  laneSurplus: number,
   L: SeaLayout,
 ): number {
   if (outPower <= 0) return L.beamStartX;
-  if ((allocation.laneSurplus[lane] ?? 0) > 0) {
-    return L.harborX - 10;
-  }
-  const laneBoats = boats
-    .filter((b) => {
-      if (b.status !== 'DRIFTING') return false;
-      if (b.kind === 'liner') return true;
-      if (b.kind === 'twin') {
-        const lanes = b.lanes ?? (b.lane === 1 ? [1, 2] : [0, 1]);
-        return lanes[0] === lane || lanes[1] === lane;
-      }
-      return b.lane === lane;
-    })
-    .slice()
-    .sort((a, b) => {
-      if (a.grace !== b.grace) return a.grace - b.grace;
-      const orderDiff = a.spawnOrder - b.spawnOrder;
-      if (orderDiff !== 0) return orderDiff;
-      return a.uid.localeCompare(b.uid);
-    });
-
-  let remPower = outPower;
-  let stopX = L.harborX - 10;
-  for (const boat of laneBoats) {
-    if (remPower <= 0) break;
-    const alloc = allocation.byBoat[boat.uid];
-    if (!alloc) continue;
-    if (boat.kind === 'fog' && !alloc.willRescue) {
-      return boat.x;
+  for (const hit of hits) {
+    if (hit.laneLightBefore <= 0) break;
+    if (hit.absorbedByFog) {
+      return hit.x;
     }
-    let taken = alloc.incomingLight;
-    if (boat.kind === 'liner') {
-      taken = alloc.laneIncoming?.[lane] ?? 0;
-    } else if (boat.kind === 'twin') {
-      const lanes = boat.lanes ?? (boat.lane === 1 ? [1, 2] : [0, 1]);
-      const sideIdx = lanes[0] === lane ? 0 : 1;
-      taken = alloc.twinDelivered?.[sideIdx] ?? 0;
-    }
-    if (taken > 0) {
-      remPower = Math.max(0, remPower - taken);
-      stopX = boat.x;
-      if (remPower <= 0) {
-        return stopX;
-      }
+    if (hit.remainingAfterBoat <= 0) {
+      return hit.x;
     }
   }
-  return stopX;
+  return laneSurplus > 0 ? L.harborX - 10 : L.harborX - 10;
 }
 
 function drawRoundedRect(
@@ -1107,10 +1216,18 @@ function drawRoundedRect(
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const nightBoardRef = useRef<HTMLDivElement>(null);
   const seaWrapRef = useRef<HTMLDivElement>(null);
   const middleRowRef = useRef<HTMLDivElement>(null);
   const reelWrapRef = useRef<HTMLDivElement>(null);
+  const reelPanelRef = useRef<HTMLDivElement>(null);
+  const reelGridRef = useRef<HTMLDivElement>(null);
   const reelRowRefs = useRef<(HTMLDivElement | null)[]>([null, null, null]);
+  const outputWindowWrapRefs = useRef<(HTMLDivElement | null)[]>([
+    null,
+    null,
+    null,
+  ]);
   const stepperRef = useRef<ReturnType<typeof createFixedStepper>>();
   const lastCancelRef = useRef(false);
   const isMobile = useIsMobile();
@@ -1337,6 +1454,12 @@ export default function App() {
 
   // Sea canvas size tracked dynamically via ResizeObserver so zero stretching/letterboxing
   const [seaSize, setSeaSize] = useState({w: 390, h: 280});
+  const [reelGridSize, setReelGridSize] = useState({w: 300, h: 180});
+  const [conduitGeom, setConduitGeom] = useState<{
+    w: number;
+    h: number;
+    paths: [string, string, string];
+  }>({w: 0, h: 0, paths: ['', '', '']});
   const [alignedLaneFractions, setAlignedLaneFractions] = useState<
     readonly [number, number, number]
   >(SEA_LANE_Y_FRACTIONS);
@@ -1553,7 +1676,7 @@ export default function App() {
       }
     };
   }, []);
-  const [shineElapsedMsUI, setShineElapsedMsUI] = useState(-1);
+  const [shineProgressUI, setShineProgressUI] = useState(-1);
   const [laneRescuableUI, setLaneRescuableUI] = useState<
     [boolean, boolean, boolean]
   >([false, false, false]);
@@ -2052,7 +2175,8 @@ export default function App() {
     inspectedLane: null,
   });
 
-  // Dynamically size Sea <canvas> and synchronize reel row Y-centers with lighthouse emitters/sea lanes
+  // Dynamically size Sea <canvas>, synchronize reel row Y-centers with lighthouse emitters,
+  // and measure real DOM anchors for Perimeter Brass Conduits & Reel Optical Beam SVG
   useLayoutEffect(() => {
     const wrap = seaWrapRef.current;
     if (!wrap) return;
@@ -2070,37 +2194,174 @@ export default function App() {
         setSeaSize((prev) => (prev.w === w && prev.h === h ? prev : {w, h}));
       }
 
-      if (isPortrait) {
-        return;
+      const gridEl = reelGridRef.current;
+      if (gridEl) {
+        const gw = Math.round(gridEl.clientWidth);
+        const gh = Math.round(gridEl.clientHeight);
+        if (gw > 10 && gh > 10) {
+          setReelGridSize((prev) =>
+            prev.w === gw && prev.h === gh ? prev : {w: gw, h: gh},
+          );
+        }
       }
 
       const seaRect = el.getBoundingClientRect();
-      const row0 = reelRowRefs.current[0];
-      const row1 = reelRowRefs.current[1];
-      const row2 = reelRowRefs.current[2];
+      let effectiveLaneFracs: readonly [number, number, number] =
+        SEA_LANE_Y_FRACTIONS;
 
-      if (seaRect.height > 20 && row0 && row1 && row2) {
-        const r0 = row0.getBoundingClientRect();
-        const r1 = row1.getBoundingClientRect();
-        const r2 = row2.getBoundingClientRect();
-        const c0 = r0.top + r0.height / 2;
-        const c1 = r1.top + r1.height / 2;
-        const c2 = r2.top + r2.height / 2;
+      if (!isPortrait) {
+        const row0 = reelRowRefs.current[0];
+        const row1 = reelRowRefs.current[1];
+        const row2 = reelRowRefs.current[2];
 
-        const clampFrac = (v: number) => Math.max(0.12, Math.min(0.88, v));
-        const f0 = clampFrac((c0 - seaRect.top) / seaRect.height);
-        const f1 = clampFrac((c1 - seaRect.top) / seaRect.height);
-        const f2 = clampFrac((c2 - seaRect.top) / seaRect.height);
+        if (seaRect.height > 20 && row0 && row1 && row2) {
+          const r0 = row0.getBoundingClientRect();
+          const r1 = row1.getBoundingClientRect();
+          const r2 = row2.getBoundingClientRect();
+          const c0 = r0.top + r0.height / 2;
+          const c1 = r1.top + r1.height / 2;
+          const c2 = r2.top + r2.height / 2;
 
-        if (f1 > f0 + 0.08 && f2 > f1 + 0.08) {
-          setAlignedLaneFractions((prev) =>
-            Math.abs(prev[0] - f0) < 0.0005 &&
-            Math.abs(prev[1] - f1) < 0.0005 &&
-            Math.abs(prev[2] - f2) < 0.0005
-              ? prev
-              : [f0, f1, f2],
-          );
+          const clampFrac = (v: number) => Math.max(0.12, Math.min(0.88, v));
+          const f0 = clampFrac((c0 - seaRect.top) / seaRect.height);
+          const f1 = clampFrac((c1 - seaRect.top) / seaRect.height);
+          const f2 = clampFrac((c2 - seaRect.top) / seaRect.height);
+
+          if (f1 > f0 + 0.08 && f2 > f1 + 0.08) {
+            effectiveLaneFracs = [f0, f1, f2];
+            setAlignedLaneFractions((prev) =>
+              Math.abs(prev[0] - f0) < 0.0005 &&
+              Math.abs(prev[1] - f1) < 0.0005 &&
+              Math.abs(prev[2] - f2) < 0.0005
+                ? prev
+                : [f0, f1, f2],
+            );
+          }
         }
+      }
+
+      // Compute exact perimeter brass conduit paths from Output Windows I/II/III to Lighthouse Lenses I/II/III
+      const rootEl = nightBoardRef.current;
+      const ow0 = outputWindowWrapRefs.current[0];
+      const ow1 = outputWindowWrapRefs.current[1];
+      const ow2 = outputWindowWrapRefs.current[2];
+      if (rootEl && ow0 && ow1 && ow2 && seaRect.width > 20 && seaRect.height > 20) {
+        const rootRect = rootEl.getBoundingClientRect();
+        const rootW = Math.round(rootRect.width);
+        const rootH = Math.round(rootRect.height);
+        const seaOffX = seaRect.left - rootRect.left;
+        const seaOffY = seaRect.top - rootRect.top;
+        const lhGeom = computeLighthouseGeometry(
+          seaRect.width,
+          seaRect.height,
+          effectiveLaneFracs,
+          !isPortrait,
+        );
+        const owRects = [
+          ow0.getBoundingClientRect(),
+          ow1.getBoundingClientRect(),
+          ow2.getBoundingClientRect(),
+        ];
+
+        const nextPaths: [string, string, string] = ['', '', ''];
+        if (!isPortrait) {
+          // Landscape / Desktop: crisp direct brass conduits from Output Windows right into Lighthouse intake sockets
+          for (let idx = 0; idx < 3; idx++) {
+            const ow = owRects[idx];
+            const sx = ow.right - rootRect.left - 1;
+            const sy = ow.top + ow.height / 2 - rootRect.top;
+            const ex = seaOffX + lhGeom.wallLeftAtY[idx] - 1;
+            const ey = seaOffY + lhGeom.laneY[idx];
+            if (Math.abs(sy - ey) <= 1.5) {
+              nextPaths[idx] = buildRoundedOrthogonalPath(
+                [
+                  {x: sx, y: sy},
+                  {x: ex, y: ey},
+                ],
+                4,
+              );
+            } else {
+              const mx = (sx + ex) * 0.5;
+              nextPaths[idx] = buildRoundedOrthogonalPath(
+                [
+                  {x: sx, y: sy},
+                  {x: mx, y: sy},
+                  {x: mx, y: ey},
+                  {x: ex, y: ey},
+                ],
+                5,
+              );
+            }
+          }
+        } else {
+          // Portrait: planar 0-crossing outer perimeter gutter routing (never overlaps any slot or button!)
+          const panelRect = reelPanelRef.current?.getBoundingClientRect();
+          const seaBot = seaRect.bottom - rootRect.top;
+          const panelTop = panelRect ? panelRect.top - rootRect.top : seaBot + 6;
+          const panelRight = panelRect
+            ? panelRect.right - rootRect.left
+            : rootW - 8;
+
+          const maxRightEdge = rootW - 2.0;
+          const rightBase = Math.min(
+            maxRightEdge - 5.6,
+            Math.max(owRects[0].right - rootRect.left + 2.5, panelRight - 0.5),
+          );
+          const rightXs: [number, number, number] = [
+            rightBase,
+            Math.min(maxRightEdge - 2.8, rightBase + 2.8),
+            Math.min(maxRightEdge, rightBase + 5.6),
+          ];
+
+          // Horizontal channel strictly in the seam gutter between Sea bottom and Reel Machine top border
+          const seamMid = Math.max(seaBot + 1.5, (seaBot + panelTop) * 0.5);
+          // Lane 2 topmost in seam, Lane 1 middle, Lane 0 bottommost => 100% planar, ZERO pipe crossings!
+          const seamYs: [number, number, number] = [
+            seamMid + 2.7,
+            seamMid,
+            Math.max(seaBot - 1.5, seamMid - 2.7),
+          ];
+
+          // Left vertical risers strictly inside the left outer edge beside the Lighthouse tower
+          const maxLeftX = Math.max(7.2, seaOffX + lhGeom.wallLeftAtY[2] - 4.5);
+          const leftXs: [number, number, number] = [
+            2.0,
+            Math.min(maxLeftX - 2.6, 4.7),
+            Math.min(maxLeftX, 7.4),
+          ];
+
+          for (let idx = 0; idx < 3; idx++) {
+            const ow = owRects[idx];
+            const sx = ow.right - rootRect.left - 1;
+            const sy = ow.top + ow.height / 2 - rootRect.top;
+            const ex = seaOffX + lhGeom.wallLeftAtY[idx] - 1;
+            const ey = seaOffY + lhGeom.laneY[idx];
+            const rx = rightXs[idx];
+            const cy = seamYs[idx];
+            const lx = leftXs[idx];
+            nextPaths[idx] = buildRoundedOrthogonalPath(
+              [
+                {x: sx, y: sy},
+                {x: rx, y: sy},
+                {x: rx, y: cy},
+                {x: lx, y: cy},
+                {x: lx, y: ey},
+                {x: ex, y: ey},
+              ],
+              4.5,
+            );
+          }
+        }
+
+        setConduitGeom((prev) =>
+          prev.w === rootW &&
+          prev.h === rootH &&
+          prev.paths[0] === nextPaths[0] &&
+          prev.paths[1] === nextPaths[1] &&
+          prev.paths[2] === nextPaths[2]
+            ? prev
+            : {w: rootW, h: rootH, paths: nextPaths},
+        );
       }
     };
 
@@ -2127,8 +2388,10 @@ export default function App() {
           })
         : null;
     ro?.observe(wrap);
+    if (nightBoardRef.current) ro?.observe(nightBoardRef.current);
     if (middleRowRef.current) ro?.observe(middleRowRef.current);
     if (reelWrapRef.current) ro?.observe(reelWrapRef.current);
+    if (reelGridRef.current) ro?.observe(reelGridRef.current);
     window.addEventListener('resize', scheduleMeasure);
     window.addEventListener('orientationchange', scheduleMeasure);
     document.addEventListener('fullscreenchange', onFullscreenChange);
@@ -2214,9 +2477,9 @@ export default function App() {
     setSolutionUI(s.solution);
     setAllocationUI(s.allocation);
     setInspectedLaneUI(s.inspectedLane);
-    setShineElapsedMsUI(
+    setShineProgressUI(
       s.turnPhase === 'ILLUMINATING' && s.shineAnim
-        ? Math.round(s.shineAnim.elapsedMs)
+        ? s.shineAnim.progress
         : -1,
     );
 
@@ -3694,6 +3957,9 @@ export default function App() {
         workshopPreviewPos: [...curPreviewPos],
         lastNightSummary: curLastSummary,
         stats: {...curStats},
+        totalRescued: curStats.totalRescued,
+        totalStranded: curStats.totalStranded,
+        simultaneousRescues: curStats.simultaneousRescues,
         failInfo: curFailInfo,
         assistOn,
         sfxMuted,
@@ -4921,6 +5187,112 @@ export default function App() {
     syncUIFromSim();
   }, [syncUIFromSim]);
 
+  const selectLaneTab = useCallback(
+    (lane: LaneIndex) => {
+      const s = simRef.current;
+      if (
+        gameStateRef.current.status !== 'PLAYING' ||
+        s.turnPhase === 'WORKSHOP' ||
+        s.turnPhase === 'SPINNING'
+      ) {
+        return;
+      }
+      s.inspectedMainCell = null;
+      s.inspectedLane = lane;
+      if (s.inspectedBoatUid) {
+        const curBoat = s.activeBoats.find(
+          (b) => b.uid === s.inspectedBoatUid && b.status === 'DRIFTING',
+        );
+        const staysOnLane =
+          curBoat &&
+          (curBoat.kind === 'liner' ||
+            (curBoat.kind === 'twin'
+              ? (curBoat.lanes ?? (curBoat.lane === 1 ? [1, 2] : [0, 1])).includes(
+                  lane,
+                )
+              : curBoat.lane === lane));
+        if (!staysOnLane) {
+          s.inspectedBoatUid = null;
+        }
+      }
+      gameAudio.playCrispClick();
+      syncUIFromSim();
+    },
+    [syncUIFromSim],
+  );
+
+  const selectBoatFromList = useCallback(
+    (uid: string, lane: LaneIndex) => {
+      const s = simRef.current;
+      if (
+        gameStateRef.current.status !== 'PLAYING' ||
+        s.turnPhase === 'WORKSHOP' ||
+        s.turnPhase === 'SPINNING'
+      ) {
+        return;
+      }
+      s.inspectedMainCell = null;
+      s.inspectedLane = lane;
+      s.inspectedBoatUid = s.inspectedBoatUid === uid ? null : uid;
+      gameAudio.playCrispClick();
+      syncUIFromSim();
+    },
+    [syncUIFromSim],
+  );
+
+  const openLaneDetailsFromGuide = useCallback(() => {
+    const s = simRef.current;
+    if (
+      gameStateRef.current.status !== 'PLAYING' ||
+      s.turnPhase === 'WORKSHOP' ||
+      s.turnPhase === 'SPINNING' ||
+      isGameMenuOpenRef.current ||
+      isHowToPlayOpenRef.current
+    ) {
+      return;
+    }
+    if (s.inspectedLane !== null || s.inspectedBoatUid !== null) {
+      clearInspection();
+      return;
+    }
+    s.inspectedMainCell = null;
+    s.inspectedBoatUid = null;
+    const multiBoatLane = ([0, 1, 2] as const).find(
+      (l) => (s.allocation.laneOrder[l]?.length ?? 0) >= 2,
+    );
+    const anyBoatLane = ([0, 1, 2] as const).find(
+      (l) => (s.allocation.laneOrder[l]?.length ?? 0) >= 1,
+    );
+    s.inspectedLane = multiBoatLane ?? anyBoatLane ?? 0;
+    gameAudio.playCrispClick();
+    syncUIFromSim();
+  }, [clearInspection, syncUIFromSim]);
+
+  const handleEmptySeaLaneTap = useCallback(
+    (lane: LaneIndex) => {
+      const s = simRef.current;
+      if (
+        gameStateRef.current.status !== 'PLAYING' ||
+        s.turnPhase === 'WORKSHOP' ||
+        s.turnPhase === 'SPINNING' ||
+        isGameMenuOpenRef.current ||
+        isHowToPlayOpenRef.current
+      ) {
+        return;
+      }
+      if (
+        s.inspectedBoatUid !== null ||
+        s.inspectedLane !== null ||
+        s.inspectedMainCell !== null
+      ) {
+        clearInspection();
+        return;
+      }
+      inspectLane(lane);
+    },
+    [clearInspection, inspectLane],
+  );
+
   const toggleLockReel = useCallback(
     (col: number) => {
       const s = simRef.current;
@@ -5065,27 +5437,31 @@ export default function App() {
     const curNight = gameStateRef.current.level;
     const curScore = gameStateRef.current.score;
     const drifting = s.activeBoats.filter((b) => b.status === 'DRIFTING');
-    const driftingInputs: TurnResolutionBoatInput[] = drifting.map((b) => ({
-      uid: b.uid,
-      id: b.id,
-      kind: b.kind,
-      name: b.name,
-      lane: b.lane,
-      lanes: b.lanes ? [...b.lanes] : undefined,
-      reqLight: b.reqLight,
-      convoyUnitLight: b.convoyUnitLight,
-      convoyTotalCount: b.convoyTotalCount,
-      laneRequired: b.laneRequired ? [...b.laneRequired] : undefined,
-      laneRemaining: b.laneRemaining ? [...b.laneRemaining] : undefined,
-      twinLights: b.twinLights ? [...b.twinLights] : undefined,
-      grace: b.grace,
-      maxGrace: b.maxGrace,
-      speed: b.speed,
-      deliveredLight: b.deliveredLight,
-      remainingLight: b.remainingLight,
-      singleShot: b.singleShot,
-      spawnOrder: b.spawnOrder,
-    }));
+    const driftingInputs: TurnResolutionBoatInput[] = drifting.map((b) => {
+      const linerRem = b.laneRemaining ?? b.linerLights;
+      return {
+        uid: b.uid,
+        id: b.id,
+        kind: b.kind,
+        name: b.name,
+        lane: b.lane,
+        lanes: b.lanes ? [...b.lanes] : undefined,
+        reqLight: b.reqLight,
+        convoyUnitLight: b.convoyUnitLight,
+        convoyTotalCount: b.convoyTotalCount,
+        laneRequired: b.laneRequired ? [...b.laneRequired] : undefined,
+        laneRemaining: linerRem ? [...linerRem] : undefined,
+        linerLights: linerRem ? [...linerRem] : undefined,
+        twinLights: b.twinLights ? [...b.twinLights] : undefined,
+        grace: b.grace,
+        maxGrace: b.maxGrace,
+        speed: b.speed,
+        deliveredLight: b.deliveredLight,
+        remainingLight: b.remainingLight,
+        singleShot: b.singleShot,
+        spawnOrder: b.spawnOrder,
+      };
+    });
 
     // Step ①: Commit irradiation IMMEDIATELY on Shine press (before ~0.84s beam animation finishes!)
     const shineRes = commitShineIrradiation({
@@ -5665,26 +6041,103 @@ export default function App() {
       s.solution.laneOutputs[2],
     ];
     const configuredDurationMs = Math.max(
-      780,
+      840,
       Math.min(
-        900,
+        1040,
         Math.round(
           (getConfig('beamScanDurationSec') / 0.72) * SHINE_TOTAL_DEFAULT_MS,
         ),
       ),
     );
+    const laneBoatHits = buildShineLaneBoatHits(
+      drifting,
+      shineRes.allocation,
+      L,
+    );
+    const linerSnapshots: Record<string, LinerShineSnapshot> = {};
+    for (const b of drifting) {
+      if (b.kind !== 'liner') continue;
+      const alloc = shineRes.allocation.byBoat[b.uid];
+      const baseRem =
+        b.laneRemaining ??
+        b.linerLights ??
+        b.laneRequired ?? [
+          OCEAN_LINER_LANE_REQ,
+          OCEAN_LINER_LANE_REQ,
+          OCEAN_LINER_LANE_REQ,
+        ];
+      const before: [number, number, number] = [
+        Math.max(0, baseRem[0] ?? 0),
+        Math.max(0, baseRem[1] ?? 0),
+        Math.max(0, baseRem[2] ?? 0),
+      ];
+      const after: [number, number, number] = [
+        Math.max(0, alloc?.laneRemainingAfter?.[0] ?? before[0]),
+        Math.max(0, alloc?.laneRemainingAfter?.[1] ?? before[1]),
+        Math.max(0, alloc?.laneRemainingAfter?.[2] ?? before[2]),
+      ];
+      const delivered: [number, number, number] = [
+        Math.max(0, alloc?.laneIncoming?.[0] ?? 0),
+        Math.max(0, alloc?.laneIncoming?.[1] ?? 0),
+        Math.max(0, alloc?.laneIncoming?.[2] ?? 0),
+      ];
+      const completingDecks: [boolean, boolean, boolean] = [
+        before[0] > 0 && after[0] <= 0,
+        before[1] > 0 && after[1] <= 0,
+        before[2] > 0 && after[2] <= 0,
+      ];
+      const partialHitDecks: [boolean, boolean, boolean] = [
+        delivered[0] > 0 && after[0] > 0,
+        delivered[1] > 0 && after[1] > 0,
+        delivered[2] > 0 && after[2] > 0,
+      ];
+      const completingAllNow =
+        (before[0] > 0 || before[1] > 0 || before[2] > 0) &&
+        after[0] <= 0 &&
+        after[1] <= 0 &&
+        after[2] <= 0;
+      linerSnapshots[b.uid] = {
+        uid: b.uid,
+        beforeLinerLights: before,
+        afterLinerLights: after,
+        deliveredPerLane: delivered,
+        completingDecks,
+        partialHitDecks,
+        completingAllNow,
+        laneHitAtMs: [null, null, null],
+      };
+    }
     s.shineAnim = {
       elapsedMs: 0,
       durationMs: configuredDurationMs,
+      progress: 0,
+      optics: shineRes.solution,
       laneOutputs,
       allocation: shineRes.allocation,
+      laneBoatHits,
       laneStopX: [
-        computeLaneStopX(0, laneOutputs[0], drifting, shineRes.allocation, L),
-        computeLaneStopX(1, laneOutputs[1], drifting, shineRes.allocation, L),
-        computeLaneStopX(2, laneOutputs[2], drifting, shineRes.allocation, L),
+        computeLaneStopXFromHits(
+          laneOutputs[0],
+          laneBoatHits[0],
+          shineRes.allocation.laneSurplus[0] ?? 0,
+          L,
+        ),
+        computeLaneStopXFromHits(
+          laneOutputs[1],
+          laneBoatHits[1],
+          shineRes.allocation.laneSurplus[1] ?? 0,
+          L,
+        ),
+        computeLaneStopXFromHits(
+          laneOutputs[2],
+          laneBoatHits[2],
+          shineRes.allocation.laneSurplus[2] ?? 0,
+          L,
+        ),
       ],
       boatHitAtMs: {},
       linerLaneHitAtMs: {},
+      linerSnapshots,
       twinSideHitAtMs: {},
       surplusTriggered: [false, false, false],
       linerResonanceTriggered: {},
@@ -5927,12 +6380,12 @@ export default function App() {
         return;
       }
 
-      const isConfirmedNonGlass =
+      const isConfirmedSlot =
         pendingShopReplaceUI !== null &&
         pendingShopReplaceUI.col === col &&
         pendingShopReplaceUI.slot === slot;
 
-      if (evalRes.actionType !== 'place' && !isConfirmedNonGlass) {
+      if (!isConfirmedSlot) {
         setPendingShopReplaceUI({col, slot});
         setWorkshopFeedbackUI(null);
         gameAudio.playCrispClick();
@@ -6788,27 +7241,31 @@ export default function App() {
       // All Cargo Ship choices completed -> execute Step ③ (advanceBoatsAndCheckNightEnd)
       const curNight = gameStateRef.current.level;
       const drifting = s.activeBoats.filter((b) => b.status === 'DRIFTING');
-      const driftingInputs: TurnResolutionBoatInput[] = drifting.map((b) => ({
-        uid: b.uid,
-        id: b.id,
-        kind: b.kind,
-        name: b.name,
-        lane: b.lane,
-        lanes: b.lanes ? [...b.lanes] : undefined,
-        reqLight: b.reqLight,
-        convoyUnitLight: b.convoyUnitLight,
-        convoyTotalCount: b.convoyTotalCount,
-        laneRequired: b.laneRequired ? [...b.laneRequired] : undefined,
-        laneRemaining: b.laneRemaining ? [...b.laneRemaining] : undefined,
-        twinLights: b.twinLights ? [...b.twinLights] : undefined,
-        grace: b.grace,
-        maxGrace: b.maxGrace,
-        speed: b.speed,
-        deliveredLight: b.deliveredLight,
-        remainingLight: b.remainingLight,
-        singleShot: b.singleShot,
-        spawnOrder: b.spawnOrder,
-      }));
+      const driftingInputs: TurnResolutionBoatInput[] = drifting.map((b) => {
+        const linerRem = b.laneRemaining ?? b.linerLights;
+        return {
+          uid: b.uid,
+          id: b.id,
+          kind: b.kind,
+          name: b.name,
+          lane: b.lane,
+          lanes: b.lanes ? [...b.lanes] : undefined,
+          reqLight: b.reqLight,
+          convoyUnitLight: b.convoyUnitLight,
+          convoyTotalCount: b.convoyTotalCount,
+          laneRequired: b.laneRequired ? [...b.laneRequired] : undefined,
+          laneRemaining: linerRem ? [...linerRem] : undefined,
+          linerLights: linerRem ? [...linerRem] : undefined,
+          twinLights: b.twinLights ? [...b.twinLights] : undefined,
+          grace: b.grace,
+          maxGrace: b.maxGrace,
+          speed: b.speed,
+          deliveredLight: b.deliveredLight,
+          remainingLight: b.remainingLight,
+          singleShot: b.singleShot,
+          spawnOrder: b.spawnOrder,
+        };
+      });
 
       const advRes = advanceBoatsAndCheckNightEnd({
         nightNumber: curNight,
@@ -6914,6 +7371,11 @@ export default function App() {
       }
 
       if (advRes.outcome === 'VICTORY') {
+        s.trust = advRes.nextTrust;
+        s.nightStranded = advRes.nextNightStranded;
+        s.totalStranded = advRes.nextTotalStranded;
+        s.nightStrandedBoats = advRes.nextNightStrandedBoats;
+        s.totalStrandedBoats = advRes.nextTotalStrandedBoats;
         s.reels = cloneReels(advRes.nextReels);
         s.coins = advRes.nextCoins;
         s.nightCoinsEarned = advRes.nextNightCoinsEarned;
@@ -7007,6 +7469,7 @@ export default function App() {
           stats: {
             totalRescued: s.totalRescued,
             totalStranded: advRes.nextTotalStranded,
+            totalStrandedBoats: advRes.nextTotalStrandedBoats,
             simultaneousRescues: s.simultaneousRescues,
             maxIrradiationOutput: s.maxIrradiationOutput,
             matchCount: s.matchCount,
@@ -7016,6 +7479,11 @@ export default function App() {
       }
 
       if (advRes.outcome === 'DAWN_WORKSHOP') {
+        s.trust = advRes.nextTrust;
+        s.nightStranded = advRes.nextNightStranded;
+        s.totalStranded = advRes.nextTotalStranded;
+        s.nightStrandedBoats = advRes.nextNightStrandedBoats;
+        s.totalStrandedBoats = advRes.nextTotalStrandedBoats;
         s.reels = cloneReels(advRes.nextReels);
         s.coins = advRes.nextCoins;
         s.seagullSpawnedTurns = [];
@@ -7098,6 +7566,7 @@ export default function App() {
           announcedBoatTypes: [],
           totalRescued: s.totalRescued,
           totalStranded: advRes.nextTotalStranded,
+          totalStrandedBoats: advRes.nextTotalStrandedBoats,
           simultaneousRescues: s.simultaneousRescues,
           maxIrradiationOutput: s.maxIrradiationOutput,
           matchCount: s.matchCount,
@@ -7136,7 +7605,10 @@ export default function App() {
           existing.grace = sb.grace;
           existing.remainingLight = sb.remainingLight;
           existing.deliveredLight = sb.deliveredLight;
-          if (sb.laneRemaining) existing.laneRemaining = [...sb.laneRemaining];
+          if (sb.laneRemaining) {
+            existing.laneRemaining = [...sb.laneRemaining];
+            existing.linerLights = [...sb.laneRemaining];
+          }
           if (sb.twinLights) existing.twinLights = [...sb.twinLights];
           existing.targetX = seaLayoutRef.current.graceToX(sb.grace);
           nextActiveBoats.push(existing);
@@ -7716,7 +8188,7 @@ export default function App() {
       return;
     }
 
-    // ILLUMINATING (Parallel warm-gold propagation: Output Window -> Lighthouse Lens -> Sea Beam -> Boat Impact & Resonance -> Surplus ★+N)
+    // ILLUMINATING (3-Stage Data-Driven Shine Sequence: Reels -> Perimeter Conduits -> Lenses -> Sea Beam & Boats)
     if (s.turnPhase === 'ILLUMINATING') {
       if (!s.illuminateResolved) {
         const anim = s.shineAnim;
@@ -7733,18 +8205,38 @@ export default function App() {
             s.solution.laneOutputs[1],
             s.solution.laneOutputs[2],
           ];
+          const hits = buildShineLaneBoatHits(driftingNow, fallbackAlloc, L);
           s.shineAnim = {
             elapsedMs: 0,
             durationMs: SHINE_TOTAL_DEFAULT_MS,
+            progress: 0,
+            optics: s.solution,
             laneOutputs: outs,
             allocation: fallbackAlloc,
+            laneBoatHits: hits,
             laneStopX: [
-              computeLaneStopX(0, outs[0], driftingNow, fallbackAlloc, L),
-              computeLaneStopX(1, outs[1], driftingNow, fallbackAlloc, L),
-              computeLaneStopX(2, outs[2], driftingNow, fallbackAlloc, L),
+              computeLaneStopXFromHits(
+                outs[0],
+                hits[0],
+                fallbackAlloc.laneSurplus[0] ?? 0,
+                L,
+              ),
+              computeLaneStopXFromHits(
+                outs[1],
+                hits[1],
+                fallbackAlloc.laneSurplus[1] ?? 0,
+                L,
+              ),
+              computeLaneStopXFromHits(
+                outs[2],
+                hits[2],
+                fallbackAlloc.laneSurplus[2] ?? 0,
+                L,
+              ),
             ],
             boatHitAtMs: {},
             linerLaneHitAtMs: {},
+            linerSnapshots: {},
             twinSideHitAtMs: {},
             surplusTriggered: [false, false, false],
             linerResonanceTriggered: {},
@@ -7753,33 +8245,43 @@ export default function App() {
           return;
         }
 
-        anim.elapsedMs = Math.min(anim.durationMs, anim.elapsedMs + dtMs);
-        s.beamProgress = anim.elapsedMs / Math.max(1, anim.durationMs);
-        setShineElapsedMsUI(Math.round(anim.elapsedMs));
+        anim.elapsedMs += dtMs;
+        anim.progress = Math.max(
+          0,
+          Math.min(1, anim.elapsedMs / Math.max(1, anim.durationMs)),
+        );
+        s.beamProgress = anim.progress;
+        setShineProgressUI(anim.progress);
 
         const driftingNow = s.activeBoats.filter(
           (b) => b.status === 'DRIFTING',
         );
+        const driftingByUid = new Map(driftingNow.map((b) => [b.uid, b]));
+        for (const laneIdx of [0, 1, 2] as const) {
+          for (const hit of anim.laneBoatHits[laneIdx]) {
+            const liveBoat = driftingByUid.get(hit.uid);
+            if (liveBoat) {
+              hit.x = liveBoat.x;
+            }
+          }
+        }
         anim.laneStopX = [
-          computeLaneStopX(
-            0,
+          computeLaneStopXFromHits(
             anim.laneOutputs[0],
-            driftingNow,
-            anim.allocation,
+            anim.laneBoatHits[0],
+            anim.allocation.laneSurplus[0] ?? 0,
             L,
           ),
-          computeLaneStopX(
-            1,
+          computeLaneStopXFromHits(
             anim.laneOutputs[1],
-            driftingNow,
-            anim.allocation,
+            anim.laneBoatHits[1],
+            anim.allocation.laneSurplus[1] ?? 0,
             L,
           ),
-          computeLaneStopX(
-            2,
+          computeLaneStopXFromHits(
             anim.laneOutputs[2],
-            driftingNow,
-            anim.allocation,
+            anim.laneBoatHits[2],
+            anim.allocation.laneSurplus[2] ?? 0,
             L,
           ),
         ];
@@ -7788,11 +8290,11 @@ export default function App() {
           0,
           Math.min(
             1,
-            (anim.elapsedMs - SHINE_SEA_START_MS) /
-              (SHINE_SEA_END_MS - SHINE_SEA_START_MS),
+            (anim.progress - SHINE_STAGE3_START) /
+              (SHINE_SEA_SWEEP_END - SHINE_STAGE3_START),
           ),
         );
-        const seaEase = 1 - Math.pow(1 - seaTravelT, 1.85);
+        const seaEase = 1 - Math.pow(1 - seaTravelT, 1.55);
         const rawBeamFrontX =
           L.beamStartX + seaEase * (L.harborX - 10 - L.beamStartX);
 
@@ -7805,7 +8307,12 @@ export default function App() {
           if (!alloc) return;
 
           if (boat.kind === 'liner') {
-            const laneInc = alloc.laneIncoming?.[laneIdx] ?? 0;
+            const snap = anim.linerSnapshots[boat.uid];
+            const laneInc =
+              snap?.deliveredPerLane[laneIdx] ??
+              alloc.laneIncoming?.[laneIdx] ??
+              0;
+            // Case B: 0 light delivered to this deck -> ZERO reaction
             if (laneInc <= 0) return;
             let hits = anim.linerLaneHitAtMs[boat.uid];
             if (!hits) {
@@ -7814,42 +8321,78 @@ export default function App() {
             }
             if (hits[laneIdx] !== null) return;
             hits[laneIdx] = atMs;
-            if (!s.linerLampGlows[boat.uid]) {
-              s.linerLampGlows[boat.uid] = [0, 0, 0];
+            if (snap && snap.laneHitAtMs[laneIdx] === null) {
+              snap.laneHitAtMs[laneIdx] = atMs;
             }
-            s.linerLampGlows[boat.uid][laneIdx] = 440;
-            const laneNowLit = (alloc.laneRemainingAfter?.[laneIdx] ?? 1) === 0;
-            s.tagSettlePulses[`${boat.uid}_${laneIdx}`] = {
-              elapsedMs: 0,
-              durationMs: 260,
-              isRescue: laneNowLit,
-            };
-            for (let k = 0; k < 5; k++) {
-              const ang = (Math.PI * 2 * k) / 5 + Math.random() * 0.4;
-              const spd = 22 + Math.random() * 34;
-              s.particles.push({
-                x: boat.x,
-                y: L.rowY[laneIdx],
-                vx: Math.cos(ang) * spd,
-                vy: Math.sin(ang) * spd,
-                life: 0.36,
-                maxLife: 0.36,
-                size: 2.0 + Math.random() * 1.8,
-                color: '#fef08a',
-              });
+            // Case A: deck was already fulfilled before this Shine -> stays steadily lit with no redundant hit flash
+            if (snap && snap.beforeLinerLights[laneIdx] <= 0) {
+              return;
+            }
+            const isCompletingDeck =
+              snap?.completingDecks[laneIdx] ??
+              (alloc.laneRemainingAfter?.[laneIdx] ?? 1) === 0;
+            if (isCompletingDeck) {
+              // Case D: Deck fulfilled on THIS Shine -> bow lantern lights up & left-to-right cabin cascade begins!
+              if (!s.linerLampGlows[boat.uid]) {
+                s.linerLampGlows[boat.uid] = [0, 0, 0];
+              }
+              s.linerLampGlows[boat.uid][laneIdx] = 480;
+              s.tagSettlePulses[`${boat.uid}_${laneIdx}`] = {
+                elapsedMs: 0,
+                durationMs: 280,
+                isRescue: true,
+              };
+              for (let k = 0; k < 6; k++) {
+                const ang = (Math.PI * 2 * k) / 6 + Math.random() * 0.4;
+                const spd = 22 + Math.random() * 34;
+                s.particles.push({
+                  x: boat.x,
+                  y: L.rowY[laneIdx],
+                  vx: Math.cos(ang) * spd,
+                  vy: Math.sin(ang) * spd,
+                  life: 0.38,
+                  maxLife: 0.38,
+                  size: 2.0 + Math.random() * 1.8,
+                  color: '#fef08a',
+                });
+              }
+            } else {
+              // Case C: Partial light (delivered > 0, still > 0 remaining) -> subtle left-edge shimmer only, cabin windows stay dark!
+              s.tagSettlePulses[`${boat.uid}_${laneIdx}`] = {
+                elapsedMs: 0,
+                durationMs: 240,
+                isRescue: false,
+              };
+              const lDy = Math.max(40, (L.rowY[2] - L.rowY[0]) / 2);
+              const lDrawW =
+                lDy * (300 / 90) * getConfig('assetBoatOceanLinerAspectRatio');
+              const entryEdgeX = boat.x - lDrawW * 0.34;
+              for (let k = 0; k < 3; k++) {
+                const ang = Math.PI + (k - 1) * 0.55;
+                const spd = 14 + Math.random() * 16;
+                s.particles.push({
+                  x: entryEdgeX,
+                  y: L.rowY[laneIdx],
+                  vx: Math.cos(ang) * spd,
+                  vy: Math.sin(ang) * spd,
+                  life: 0.24,
+                  maxLife: 0.24,
+                  size: 1.5 + Math.random() * 1.1,
+                  color: '#fef3c7',
+                });
+              }
             }
             if (alloc.willRescue && !anim.linerResonanceTriggered[boat.uid]) {
-              const allActiveLanesHit = ([0, 1, 2] as const).every(
-                (l) =>
-                  (alloc.laneIncoming?.[l] ?? 0) === 0 || hits[l] !== null,
+              const allCompletingHit = ([0, 1, 2] as const).every((l) =>
+                snap?.completingDecks[l] ? hits[l] !== null : true,
               );
-              if (allActiveLanesHit) {
+              if (allCompletingHit) {
                 anim.linerResonanceTriggered[boat.uid] = true;
                 for (const rl of [0, 1, 2] as const) {
                   s.harborResonances.push({
                     lane: rl,
                     elapsedMs: 0,
-                    durationMs: 380,
+                    durationMs: 420,
                   });
                 }
               }
@@ -8040,7 +8583,24 @@ export default function App() {
               } else if (boat.kind !== 'liner' && boat.lane !== laneIdx) {
                 continue;
               }
-              if (laneTipX >= boat.x - 4) {
+              let triggerX = boat.x - 4;
+              if (boat.kind === 'liner') {
+                const linerDy = Math.max(40, (L.rowY[2] - L.rowY[0]) / 2);
+                const linerDrawW =
+                  linerDy *
+                  (300 / 90) *
+                  getConfig('assetBoatOceanLinerAspectRatio');
+                let prevFrontX = L.beamStartX;
+                for (const h of anim.laneBoatHits[laneIdx]) {
+                  if (h.uid === boat.uid) break;
+                  prevFrontX = Math.max(prevFrontX, h.x);
+                }
+                triggerX = Math.min(
+                  boat.x - 4,
+                  Math.max(prevFrontX + 4, boat.x - linerDrawW * 0.34),
+                );
+              }
+              if (laneTipX >= triggerX) {
                 triggerBoatImpact(boat, laneIdx, anim.elapsedMs);
               }
             }
@@ -8078,7 +8638,7 @@ export default function App() {
         }
 
         if (anim.elapsedMs >= anim.durationMs) {
-          // Ensure any remaining impacts / surplus pops fire cleanly before state commit
+          // Ensure any remaining impacts / surplus pops fire cleanly on schedule
           for (const laneIdx of [0, 1, 2] as const) {
             if (anim.laneOutputs[laneIdx] <= 0) continue;
             for (const boat of driftingNow) {
@@ -8102,9 +8662,45 @@ export default function App() {
             }
           }
 
+          // Hold briefly if an Ocean Liner deck is finishing its L->R cabin cascade, partial shimmer, or showcasing all 3 lit decks
+          let effectiveFinishMs = anim.durationMs;
+          for (const snap of Object.values(anim.linerSnapshots)) {
+            let maxCompleteHit = -1;
+            let maxPartialHit = -1;
+            for (const l of [0, 1, 2] as const) {
+              if (snap.completingDecks[l] && snap.laneHitAtMs[l] !== null) {
+                maxCompleteHit = Math.max(maxCompleteHit, snap.laneHitAtMs[l]!);
+              } else if (
+                snap.partialHitDecks[l] &&
+                snap.laneHitAtMs[l] !== null
+              ) {
+                maxPartialHit = Math.max(maxPartialHit, snap.laneHitAtMs[l]!);
+              }
+            }
+            if (maxCompleteHit >= 0) {
+              const cascadeEndMs = maxCompleteHit + LINER_CASCADE_DURATION_MS;
+              effectiveFinishMs = Math.max(
+                effectiveFinishMs,
+                snap.completingAllNow
+                  ? cascadeEndMs + LINER_ALL_LIT_HOLD_MS
+                  : cascadeEndMs + 50,
+              );
+            }
+            if (maxPartialHit >= 0) {
+              effectiveFinishMs = Math.max(
+                effectiveFinishMs,
+                maxPartialHit + 140,
+              );
+            }
+          }
+
+          if (anim.elapsedMs < effectiveFinishMs) {
+            return;
+          }
+
           s.illuminateResolved = true;
           s.shineAnim = null;
-          setShineElapsedMsUI(-1);
+          setShineProgressUI(-1);
 
           const cp = s.committedPostShine;
           if (!cp) {
@@ -8203,9 +8799,13 @@ export default function App() {
             }
           }
 
-          s.postIlluminateDelay =
-            shineRes.rescuedBoats.length > 0 ||
-            (advRes?.wreckedBoats.length ?? 0) > 0
+          const linerWasRescuedNow = shineRes.rescuedBoats.some(
+            (r) => r.kind === 'liner',
+          );
+          s.postIlluminateDelay = linerWasRescuedNow
+            ? 0.92
+            : shineRes.rescuedBoats.length > 0 ||
+                (advRes?.wreckedBoats.length ?? 0) > 0
               ? 0.78
               : 0.42;
 
@@ -8271,8 +8871,8 @@ export default function App() {
             return;
           }
 
-          const rescuedCount = shineRes.rescuedBoats.length;
-          const rescuedFirst = shineRes.rescuedBoats[0];
+          const actualRescued = shineRes.actualRescuedBoats;
+          const rescuedGroups = shineRes.rescuedGroups;
           const wreckedSnapshot = (advRes?.wreckedBoats ?? []).map((w) => ({
             id: w.id,
             name: w.name,
@@ -8303,10 +8903,15 @@ export default function App() {
                     : l === 'ja'
                       ? `${wreckedSnapshot.length}隻が座礁…`
                       : `${wreckedSnapshot.length} boats ran aground…`;
-                if (rescuedCount > 0) {
+                if (actualRescued > 0) {
+                  const rescueHeadline = formatShineResultText(
+                    l,
+                    actualRescued,
+                    rescuedGroups,
+                  );
                   return l === 'ja'
-                    ? `${rescuedCount}隻帰港 ／ ${wLabel}`
-                    : `${rescuedCount} rescued / ${wLabel}`;
+                    ? `${rescueHeadline} ／ ${wLabel}`
+                    : `${rescueHeadline} / ${wLabel}`;
                 }
                 return wLabel;
               },
@@ -8316,32 +8921,27 @@ export default function App() {
                   : `Trust ${trustAfter}/${MAX_TRUST}${springBonuses.matchBonus > 0 ? ' · Match +1 Spring' : ''}${coinSuffixEn}${starSuffixEn}`,
               tone: 'rose',
             });
-          } else if (rescuedCount >= 2) {
+          } else if (actualRescued > 0 && rescuedGroups >= 2) {
             const simBonus = getConfig('simultaneousBonusScore');
-            const totalSimBonus = simBonus * (rescuedCount - 1);
+            const totalSimBonus = simBonus * (rescuedGroups - 1);
             s.shakeTimer = 0.25;
             s.shakeIntensity = 3.5;
             gameAudio.playPowerupChime();
             setNightNoticeUI({
               getText: (l) =>
-                l === 'ja'
-                  ? `${rescuedCount}隻同時救助！`
-                  : `${rescuedCount} Boats Rescued Together!`,
+                formatShineResultText(l, actualRescued, rescuedGroups),
               getSubtext: (l) =>
                 l === 'ja'
-                  ? `ボーナス +${totalSimBonus}点・ゼンマイ +${springBonuses.totalBonus}${coinSuffixJa}${starSuffixJa}`
-                  : `Bonus +${totalSimBonus} pts & +${springBonuses.totalBonus} ${springBonuses.totalBonus > 1 ? 'Springs' : 'Spring'}${coinSuffixEn}${starSuffixEn}`,
+                  ? `ボーナス +${totalSimBonus}点${springBonuses.matchBonus > 0 ? `・${formatMatchBadge(l, matchMult)}（ゼンマイ+1）` : ''}${coinSuffixJa}${starSuffixJa}`
+                  : `Bonus +${totalSimBonus} pts${springBonuses.matchBonus > 0 ? ` · ${formatMatchBadge(l, matchMult)} (+1 Spring)` : ''}${coinSuffixEn}${starSuffixEn}`,
               tone: 'gold',
             });
-          } else if (rescuedCount === 1 && rescuedFirst) {
+          } else if (actualRescued > 0 && rescuedGroups === 1) {
             s.shakeTimer = 0.14;
             s.shakeIntensity = 2;
             gameAudio.playCoinPickup();
             setNightNoticeUI({
-              getText: (l) =>
-                l === 'ja'
-                  ? `${getBoatName(rescuedFirst.id, l, rescuedFirst.name)} 帰港！`
-                  : `${getBoatName(rescuedFirst.id, l, rescuedFirst.name)} Rescued!`,
+              getText: (l) => formatShineResultText(l, actualRescued, 1),
               getSubtext: (l) =>
                 springBonuses.matchBonus > 0
                   ? l === 'ja'
@@ -8352,16 +8952,12 @@ export default function App() {
                     : `+${earned} pts${coinSuffixEn}${starSuffixEn}`,
               tone: 'gold',
             });
-          } else if (shineRes.rescuedThisTurn > 0) {
-            const convoySaved = shineRes.rescuedThisTurn;
+          } else if (actualRescued > 0) {
             s.shakeTimer = 0.12;
             s.shakeIntensity = 1.6;
             gameAudio.playCoinPickup();
             setNightNoticeUI({
-              getText: (l) =>
-                l === 'ja'
-                  ? `船団から${convoySaved}隻帰港！`
-                  : `${convoySaved} Convoy ${convoySaved === 1 ? 'Boat' : 'Boats'} Rescued!`,
+              getText: (l) => formatShineResultText(l, actualRescued, 0),
               getSubtext: (l) =>
                 l === 'ja'
                   ? `最後の1隻まで導くと貨幣+3${springBonuses.matchBonus > 0 ? '・ゾロ目 ゼンマイ+1' : ''}${starSuffixJa}`
@@ -9279,34 +9875,34 @@ export default function App() {
       ctx.restore();
     }
 
-    // 4. Seaward Warm-Gold Beams (strictly BEHIND boats and boat numeral tags!)
+    // 4. Seaward Beams: Pure-White Core + Soft Golden Outer Bloom, Clamped Log Scaling, Exact Per-Boat Stopping (STRICTLY BEHIND boats & numeral tags!)
     const nozzleOriginX = L.beamStartX;
     const activeShineAnim =
       s.turnPhase === 'ILLUMINATING' ? s.shineAnim : null;
     const isAdjustingPreview = s.turnPhase === 'ADJUSTING';
     const isIlluminatingBeam =
       activeShineAnim !== null &&
-      activeShineAnim.elapsedMs >= SHINE_SEA_START_MS;
+      activeShineAnim.progress >= SHINE_STAGE3_START;
     const seaTravelT =
       activeShineAnim !== null
         ? Math.max(
             0,
             Math.min(
               1,
-              (activeShineAnim.elapsedMs - SHINE_SEA_START_MS) /
-                (SHINE_SEA_END_MS - SHINE_SEA_START_MS),
+              (activeShineAnim.progress - SHINE_STAGE3_START) /
+                (SHINE_SEA_SWEEP_END - SHINE_STAGE3_START),
             ),
           )
         : 0;
-    const seaEase = 1 - Math.pow(1 - seaTravelT, 1.85);
+    const seaEase = 1 - Math.pow(1 - seaTravelT, 1.55);
     const rawBeamFrontX =
       nozzleOriginX + seaEase * (L.harborX - 10 - nozzleOriginX);
     const shineBeamFadeAlpha =
       activeShineAnim === null
         ? 1
-        : activeShineAnim.elapsedMs <= 640
+        : activeShineAnim.progress <= 0.88
           ? 1
-          : Math.max(0, 1 - (activeShineAnim.elapsedMs - 640) / 200);
+          : Math.max(0, 1 - (activeShineAnim.progress - 0.88) / 0.12);
 
     if ((isAdjustingPreview || isIlluminatingBeam) && shineBeamFadeAlpha > 0.01) {
       const allocSource = activeShineAnim
@@ -9315,6 +9911,11 @@ export default function App() {
       const outputsSource = activeShineAnim
         ? activeShineAnim.laneOutputs
         : s.solution.laneOutputs;
+      const boatByUid = new Map(
+        s.activeBoats
+          .filter((b) => b.status === 'DRIFTING')
+          .map((b) => [b.uid, b]),
+      );
 
       for (let r = 0; r < NUM_ROWS; r++) {
         const laneIdx = r as 0 | 1 | 2;
@@ -9331,24 +9932,6 @@ export default function App() {
             )
           : L.harborX - 10;
 
-        const laneBoats = s.activeBoats
-          .filter((b) => {
-            if (b.status !== 'DRIFTING') return false;
-            if (b.kind === 'liner') return true;
-            if (b.kind === 'twin') {
-              const tl = b.lanes ?? (b.lane === 1 ? [1, 2] : [0, 1]);
-              return tl[0] === laneIdx || tl[1] === laneIdx;
-            }
-            return b.lane === laneIdx;
-          })
-          .slice()
-          .sort((a, b) => {
-            if (a.grace !== b.grace) return a.grace - b.grace;
-            const orderDiff = a.spawnOrder - b.spawnOrder;
-            if (orderDiff !== 0) return orderDiff;
-            return a.uid.localeCompare(b.uid);
-          });
-
         const drawBeamSegment = (
           xStart: number,
           xEnd: number,
@@ -9356,112 +9939,130 @@ export default function App() {
           isExcessSegment: boolean,
         ) => {
           const clampedEnd = Math.min(xEnd, laneMaxX);
-          if (clampedEnd <= xStart + 3 || segPower <= 0) return;
+          if (clampedEnd <= xStart + 2 || segPower <= 0) return;
+
+          // Clamped logarithmic scaling so 1 leftover light renders as a delicate slender ray
+          // while 500–2000+ light looks impressively bright yet stays strictly bounded for legibility
+          const logScale = clampLogBeamScale(segPower);
+          const scale = L.boatScale;
+
           ctx.save();
           if (isIlluminatingBeam) {
             ctx.globalAlpha = shineBeamFadeAlpha;
           }
-          const segGrad = ctx.createLinearGradient(xStart, ly, clampedEnd, ly);
+
+          // Layer A: Soft warm-gold outer bloom/feather cone
+          const outerStartHalf = isIlluminatingBeam
+            ? (3.2 + logScale * 7.6) * scale
+            : (2.2 + logScale * 4.8) * scale;
+          const outerEndHalf = isIlluminatingBeam
+            ? (4.4 + logScale * 10.2) * scale
+            : (3.2 + logScale * 7.2) * scale;
+
+          const bloomGrad = ctx.createLinearGradient(
+            xStart,
+            ly - outerEndHalf,
+            xStart,
+            ly + outerEndHalf,
+          );
           if (isIlluminatingBeam) {
-            segGrad.addColorStop(
-              0,
-              isExcessSegment
-                ? 'rgba(254, 243, 199, 0.5)'
-                : 'rgba(255, 250, 210, 0.68)',
-            );
-            segGrad.addColorStop(
-              0.68,
-              isExcessSegment
-                ? 'rgba(253, 224, 71, 0.24)'
-                : 'rgba(253, 224, 71, 0.36)',
-            );
-            segGrad.addColorStop(1, 'rgba(245, 158, 11, 0.08)');
+            const peakA = (isExcessSegment ? 0.34 : 0.44) + logScale * 0.16;
+            const midA = peakA * 0.48;
+            bloomGrad.addColorStop(0, 'rgba(245, 158, 11, 0)');
+            bloomGrad.addColorStop(0.24, `rgba(251, 191, 36, ${midA.toFixed(2)})`);
+            bloomGrad.addColorStop(0.5, `rgba(254, 240, 138, ${peakA.toFixed(2)})`);
+            bloomGrad.addColorStop(0.76, `rgba(251, 191, 36, ${midA.toFixed(2)})`);
+            bloomGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
           } else {
-            segGrad.addColorStop(
-              0,
-              isExcessSegment
-                ? 'rgba(253, 224, 71, 0.16)'
-                : 'rgba(253, 224, 71, 0.24)',
-            );
-            segGrad.addColorStop(
-              0.65,
-              isExcessSegment
-                ? 'rgba(251, 191, 36, 0.08)'
-                : 'rgba(251, 191, 36, 0.13)',
-            );
-            segGrad.addColorStop(1, 'rgba(251, 191, 36, 0.02)');
+            const peakA = (isExcessSegment ? 0.14 : 0.21) + logScale * 0.08;
+            bloomGrad.addColorStop(0, 'rgba(245, 158, 11, 0)');
+            bloomGrad.addColorStop(0.5, `rgba(253, 224, 71, ${peakA.toFixed(2)})`);
+            bloomGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
           }
-          const startHalf = isIlluminatingBeam
-            ? Math.min(10.0, 3.8 + segPower * 0.38) * L.boatScale
-            : Math.min(7.2, 2.8 + segPower * 0.28) * L.boatScale;
-          const endHalf = isIlluminatingBeam
-            ? Math.min(16.5, 6.2 + segPower * 0.62) * L.boatScale
-            : Math.min(12.2, 4.6 + segPower * 0.45) * L.boatScale;
-          ctx.fillStyle = segGrad;
+          ctx.fillStyle = bloomGrad;
           ctx.beginPath();
-          ctx.moveTo(xStart, ly - startHalf);
-          ctx.lineTo(clampedEnd, ly - endHalf);
-          ctx.lineTo(clampedEnd, ly + endHalf);
-          ctx.lineTo(xStart, ly + startHalf);
+          ctx.moveTo(xStart, ly - outerStartHalf);
+          ctx.lineTo(clampedEnd, ly - outerEndHalf);
+          ctx.lineTo(clampedEnd, ly + outerEndHalf);
+          ctx.lineTo(xStart, ly + outerStartHalf);
           ctx.closePath();
           ctx.fill();
 
-          // Slender warm-gold centerline ray aligned on lens-to-harbor axis
-          ctx.strokeStyle = isIlluminatingBeam
-            ? isExcessSegment
-              ? 'rgba(254, 243, 199, 0.72)'
-              : 'rgba(255, 251, 220, 0.88)'
-            : isExcessSegment
-              ? 'rgba(254, 243, 199, 0.2)'
-              : 'rgba(254, 243, 199, 0.3)';
-          ctx.lineWidth = isIlluminatingBeam
-            ? Math.min(2.8, 1.5 + segPower * 0.12)
-            : Math.min(1.9, 1.05 + segPower * 0.08);
+          // Layer B: Soft golden mid halo stroke
           ctx.lineCap = 'round';
+          ctx.strokeStyle = isIlluminatingBeam
+            ? `rgba(254, 240, 138, ${(isExcessSegment ? 0.62 : 0.78).toFixed(2)})`
+            : `rgba(253, 224, 71, ${(isExcessSegment ? 0.2 : 0.3).toFixed(2)})`;
+          ctx.lineWidth = isIlluminatingBeam
+            ? (2.4 + logScale * 4.4) * Math.min(1.12, scale)
+            : (1.5 + logScale * 2.2) * Math.min(1.1, scale);
           ctx.beginPath();
           ctx.moveTo(xStart, ly);
           ctx.lineTo(clampedEnd, ly);
           ctx.stroke();
+
+          // Layer C: Crisp pure-white inner core
+          ctx.strokeStyle = isIlluminatingBeam
+            ? isExcessSegment
+              ? 'rgba(255, 254, 245, 0.92)'
+              : 'rgba(255, 255, 255, 0.98)'
+            : isExcessSegment
+              ? 'rgba(255, 251, 235, 0.28)'
+              : 'rgba(255, 251, 235, 0.42)';
+          ctx.lineWidth = isIlluminatingBeam
+            ? (1.15 + logScale * 2.75) * Math.min(1.12, scale)
+            : (0.85 + logScale * 1.2) * Math.min(1.1, scale);
+          ctx.beginPath();
+          ctx.moveTo(xStart, ly);
+          ctx.lineTo(clampedEnd, ly);
+          ctx.stroke();
+
           ctx.restore();
         };
 
         let curX = nozzleOriginX;
         let remPower = outPower;
+        let activeHeadPower = outPower;
         let passedBoat = false;
-        for (const boat of laneBoats) {
+        const laneSteps = allocSource.laneOrder[laneIdx] ?? [];
+
+        for (const step of laneSteps) {
           if (remPower <= 0) break;
-          drawBeamSegment(curX, boat.x, remPower, passedBoat);
-          const alloc = allocSource.byBoat[boat.uid];
-          if (boat.kind === 'fog' && !alloc?.willRescue) {
+          const liveBoat = boatByUid.get(step.uid);
+          const bx = liveBoat ? liveBoat.x : L.graceToX(step.grace);
+          if (laneMaxX >= curX) {
+            activeHeadPower = remPower;
+          }
+          drawBeamSegment(curX, bx, remPower, passedBoat);
+          if (step.absorbedByFog) {
             remPower = 0;
             break;
           }
-          let taken = alloc?.incomingLight ?? 0;
-          if (boat.kind === 'liner') {
-            taken = alloc?.laneIncoming?.[laneIdx] ?? 0;
-          } else if (boat.kind === 'twin') {
-            const tl = boat.lanes ?? (boat.lane === 1 ? [1, 2] : [0, 1]);
-            const sideIdx = tl[0] === laneIdx ? 0 : 1;
-            taken = alloc?.twinDelivered?.[sideIdx] ?? 0;
-          }
-          remPower = Math.max(0, remPower - taken);
-          curX = boat.x;
+          remPower = Math.max(0, step.remainingAfterBoat);
+          curX = bx;
           passedBoat = true;
+          if (remPower <= 0) {
+            break;
+          }
         }
 
         if (remPower > 0) {
+          if (laneMaxX >= curX) {
+            activeHeadPower = remPower;
+          }
           drawBeamSegment(curX, L.harborX - 10, remPower, passedBoat);
         }
 
-        // Luminous warm-gold moving beam-head glow while beam is actively sweeping
+        // Luminous white-gold moving beam-head spark while beam is actively sweeping
         if (
           isIlluminatingBeam &&
-          seaTravelT > 0.02 &&
+          seaTravelT > 0.01 &&
           seaTravelT < 0.99 &&
           rawBeamFrontX <= (activeShineAnim?.laneStopX[laneIdx] ?? L.harborX - 10) + 2
         ) {
           const headX = Math.max(nozzleOriginX + 2, laneMaxX);
-          const headR = Math.max(5, 11 * L.boatScale);
+          const headScale = clampLogBeamScale(Math.max(1, activeHeadPower));
+          const headR = Math.max(5.5, (8.5 + headScale * 5.5) * L.boatScale);
           ctx.save();
           ctx.globalAlpha = shineBeamFadeAlpha;
           const headGrad = ctx.createRadialGradient(
@@ -9472,8 +10073,8 @@ export default function App() {
             ly,
             headR,
           );
-          headGrad.addColorStop(0, 'rgba(255, 253, 232, 0.95)');
-          headGrad.addColorStop(0.45, 'rgba(253, 224, 71, 0.55)');
+          headGrad.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+          headGrad.addColorStop(0.42, 'rgba(254, 240, 138, 0.65)');
           headGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
           ctx.fillStyle = headGrad;
           ctx.beginPath();
@@ -9510,7 +10111,7 @@ export default function App() {
             w: Math.max(40, L.w - L.lighthouseW),
             h: Math.max(24, botY - topY),
           },
-          onTap: () => inspectLane(laneIdx),
+          onTap: () => handleEmptySeaLaneTap(laneIdx),
         });
       }
     }
@@ -9540,15 +10141,19 @@ export default function App() {
       line2FontPx?: number;
       fontPx: number;
       arrowFontPx?: number;
-      canSave: boolean; // confirmed rescue-lit gold pill (e.g. settled ✓ or already-lit liner lane)
-      previewRescue?: boolean; // ADJUSTING / pre-impact rescue preview (e.g. 3 → ✓)
-      previewPartial?: boolean; // ADJUSTING / pre-impact partial hit preview (e.g. 3 → 1)
-      isFogInsufficient?: boolean; // ADJUSTING / pre-impact insufficient fog preview (e.g. ≥38 ✕)
-      convoyRescuingPreview?: boolean; // ADJUSTING / pre-impact convoy rescuing >= 1 boat
+      compactText?: string;
+      compactFontPx?: number;
+      canSave: boolean; // focused luminous gold rescue highlight (strictly boats returning home!)
+      previewRescue?: boolean;
+      previewPartial?: boolean; // ADJUSTING partial hit preview (calm navy pill, no rescue glow)
+      isFogInsufficient?: boolean;
+      convoyRescuingPreview?: boolean;
       settlePulseKey?: string;
       absorbedByFog?: boolean;
       isInspected: boolean;
+      isLinerBadge?: boolean;
       isLinerPartialLit?: boolean;
+      isTwinSideCleared?: boolean;
     }
 
     const computeTagTypography = (
@@ -9606,6 +10211,15 @@ export default function App() {
       : s.allocation;
     const pendingDriftingTags: PendingBoatTag[] = [];
     let activeLinerHullBounds: SkyTagRect | null = null;
+    let pendingLinerCrownPill: {
+      label: string;
+      fontPx: number;
+      tagX: number;
+      tagY: number;
+      tagW: number;
+      pillH: number;
+      alpha: number;
+    } | null = null;
     let pendingLinerTurnsPill: {
       uid: string;
       bx: number;
@@ -9619,7 +10233,12 @@ export default function App() {
     } | null = null;
     const orderedBoats = s.activeBoats
       .slice()
-      .sort((a, b) => b.grace - a.grace || b.spawnOrder - a.spawnOrder);
+      .sort(
+        (a, b) =>
+          (a.kind === 'liner' ? 0 : 1) - (b.kind === 'liner' ? 0 : 1) ||
+          b.grace - a.grace ||
+          b.spawnOrder - a.spawnOrder,
+      );
 
     for (const boat of orderedBoats) {
       if (boat.alpha <= 0.01) continue;
@@ -9667,21 +10286,24 @@ export default function App() {
         }
 
         if (isInspected && boat.status === 'DRIFTING') {
-          ctx.strokeStyle = '#67e8f9';
-          ctx.lineWidth = 2.6;
-          ctx.setLineDash([6, 4]);
+          const selPulse = 0.72 + 0.28 * Math.sin(s.timeSec * 5.2);
+          const midSelY = L.rowY[1] + bobY;
+          const rxSel = Math.max(0, drawW * 0.58);
+          const rySel = Math.max(0, drawH * 0.49);
+          ctx.save();
+          ctx.shadowColor = '#22d3ee';
+          ctx.shadowBlur = 14 * selPulse;
+          ctx.strokeStyle = `rgba(34, 211, 238, ${(0.45 * selPulse).toFixed(2)})`;
+          ctx.lineWidth = 6;
           ctx.beginPath();
-          ctx.ellipse(
-            bx,
-            L.rowY[1] + bobY,
-            Math.max(0, drawW * 0.56),
-            Math.max(0, drawH * 0.48),
-            0,
-            0,
-            Math.PI * 2,
-          );
+          ctx.ellipse(bx, midSelY, rxSel + 2.5, rySel + 2.5, 0, 0, Math.PI * 2);
           ctx.stroke();
-          ctx.setLineDash([]);
+          ctx.strokeStyle = '#a5f3fc';
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.ellipse(bx, midSelY, rxSel, rySel, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
         }
 
         // Unified grand 3-lane Ocean Liner SVG hull
@@ -9707,12 +10329,8 @@ export default function App() {
         );
         ctx.restore();
 
-        // 3 distinct hull lamps aligned vertically with Top, Middle, and Bottom sea lanes
-        const lampNormXs: [number, number, number] = [
-          149 / 180,
-          156 / 180,
-          155 / 180,
-        ];
+        // Dynamic per-deck cabin window illumination & promenade deck reflections
+        // (NEVER pre-lights unfulfilled decks during preview; cascades left->right on committed beam hit!)
         const laneRemTuple =
           boat.laneRemaining ??
           boat.linerLights ??
@@ -9721,6 +10339,113 @@ export default function App() {
             OCEAN_LINER_LANE_REQ,
             OCEAN_LINER_LANE_REQ,
           ];
+        const linerSnap = activeShineAnim?.linerSnapshots[boat.uid] ?? null;
+        const deckVisualStates: [
+          OceanLinerDeckVisualState,
+          OceanLinerDeckVisualState,
+          OceanLinerDeckVisualState,
+        ] = ([0, 1, 2] as const).map((lane): OceanLinerDeckVisualState => {
+          if (boat.status === 'RESCUED') {
+            return {cascadeProgress: 1, partialShimmerProgress: 0};
+          }
+          if (linerSnap && activeShineAnim) {
+            if (linerSnap.beforeLinerLights[lane] <= 0) {
+              // Case A: Already fulfilled before this Shine -> stays steadily lit
+              return {cascadeProgress: 1, partialShimmerProgress: 0};
+            }
+            const hitAt = linerSnap.laneHitAtMs[lane];
+            if (linerSnap.completingDecks[lane]) {
+              // Case D: Fulfilled on THIS Shine -> dark until beam hits hull, then L->R cascade
+              if (hitAt === null) {
+                return {cascadeProgress: 0, partialShimmerProgress: 0};
+              }
+              const cProg = Math.max(
+                0,
+                Math.min(
+                  1,
+                  (activeShineAnim.elapsedMs - hitAt) /
+                    LINER_CASCADE_DURATION_MS,
+                ),
+              );
+              return {
+                cascadeProgress: cProg,
+                partialShimmerProgress: 0,
+                justCompleted: cProg >= 0.98,
+              };
+            }
+            if (linerSnap.partialHitDecks[lane]) {
+              // Case C: Partial light -> brief subtle left-edge impact shimmer, cabin windows stay dark
+              if (hitAt === null) {
+                return {cascadeProgress: 0, partialShimmerProgress: 0};
+              }
+              const sProg =
+                (activeShineAnim.elapsedMs - hitAt) / LINER_PARTIAL_SHIMMER_MS;
+              return {
+                cascadeProgress: 0,
+                partialShimmerProgress: sProg > 0 && sProg < 1 ? sProg : 0,
+              };
+            }
+            // Case B: delivered === 0 -> ZERO reaction
+            return {cascadeProgress: 0, partialShimmerProgress: 0};
+          }
+          // READY_TO_SPIN, SPINNING, ADJUSTING: strictly reflect already-fulfilled decks only!
+          const remNow = Math.max(0, laneRemTuple[lane] ?? 0);
+          return {
+            cascadeProgress: remNow <= 0 ? 1 : 0,
+            partialShimmerProgress: 0,
+          };
+        }) as [
+          OceanLinerDeckVisualState,
+          OceanLinerDeckVisualState,
+          OceanLinerDeckVisualState,
+        ];
+
+        const allThreeDecksLitNow =
+          deckVisualStates[0].cascadeProgress >= 0.99 &&
+          deckVisualStates[1].cascadeProgress >= 0.99 &&
+          deckVisualStates[2].cascadeProgress >= 0.99;
+        let allLitAuraIntensity = 0;
+        if (boat.status === 'RESCUED') {
+          allLitAuraIntensity = 0.72;
+        } else if (
+          allThreeDecksLitNow &&
+          linerSnap?.completingAllNow &&
+          activeShineAnim
+        ) {
+          let maxCompleteHit = 0;
+          for (const l of [0, 1, 2] as const) {
+            if (linerSnap.completingDecks[l] && linerSnap.laneHitAtMs[l] !== null) {
+              maxCompleteHit = Math.max(maxCompleteHit, linerSnap.laneHitAtMs[l]!);
+            }
+          }
+          const holdElapsed = Math.max(
+            0,
+            activeShineAnim.elapsedMs -
+              (maxCompleteHit + LINER_CASCADE_DURATION_MS),
+          );
+          const holdT = Math.min(1, holdElapsed / LINER_ALL_LIT_HOLD_MS);
+          allLitAuraIntensity = 0.58 + 0.42 * Math.sin(holdT * Math.PI * 0.75);
+        }
+
+        drawOceanLinerCabinDecks(ctx, {
+          bx,
+          drawTopY,
+          drawW,
+          drawH,
+          isFlipped,
+          tiltRad: boat.status === 'WRECKED' ? -0.14 : 0,
+          timeSec: s.timeSec,
+          alpha: boat.alpha,
+          decks: deckVisualStates,
+          allLitAuraIntensity,
+        });
+
+        // 3 distinct bow hull lamps aligned vertically with Top, Middle, and Bottom sea lanes
+        const lampNormXs: [number, number, number] = [
+          149 / 180,
+          156 / 180,
+          155 / 180,
+        ];
         for (let r = 0; r < NUM_ROWS; r++) {
           const lane = r as 0 | 1 | 2;
           const lampX =
@@ -9739,24 +10464,23 @@ export default function App() {
           const lampBloomRem = s.linerLampGlows[boat.uid]?.[lane] ?? 0;
           const lampBloomAmt =
             lampBloomRem > 0
-              ? Math.sin(Math.min(1, lampBloomRem / 440) * Math.PI)
+              ? Math.sin(Math.min(1, lampBloomRem / 480) * Math.PI)
               : 0;
           const isPreviewActive =
             isAdjustingPreview || (activeShineAnim !== null && !laneHitByBeam);
           const isAlreadyLit =
             remBefore === 0 || boat.status === 'RESCUED';
           const isSettledLitNow = laneHitByBeam && remAfter === 0;
-          const willLightNow =
-            !isAlreadyLit && remAfter === 0 && isPreviewActive;
+          const isDeckCurrentlyLit =
+            deckVisualStates[lane].cascadeProgress > 0.05;
 
-          if (isAlreadyLit || isSettledLitNow || willLightNow) {
+          if (isDeckCurrentlyLit) {
+            const breathe = 0.92 + 0.08 * Math.sin(s.timeSec * 2.1 + lane);
             const pulse =
-              isSettledLitNow || lampBloomAmt > 0
-                ? 0.92 + 0.16 * lampBloomAmt
-                : willLightNow
-                  ? 0.72 + 0.28 * Math.sin(s.timeSec * 6.5)
-                  : 0.92;
-            const glowR = Math.max(10, (28 + 10 * lampBloomAmt) * L.boatScale);
+              lampBloomAmt > 0
+                ? 0.94 + 0.16 * lampBloomAmt
+                : breathe;
+            const glowR = Math.max(10, (24 + 10 * lampBloomAmt) * L.boatScale);
             const g = ctx.createRadialGradient(
               lampX,
               lampY,
@@ -9765,55 +10489,33 @@ export default function App() {
               lampY,
               glowR,
             );
-            g.addColorStop(0, `rgba(255, 253, 210, ${Math.min(1, 0.98 * pulse)})`);
-            g.addColorStop(0.42, `rgba(253, 224, 71, ${0.75 * pulse})`);
+            g.addColorStop(0, `rgba(255, 250, 224, ${Math.min(1, 0.96 * pulse)})`);
+            g.addColorStop(0.45, `rgba(251, 191, 36, ${0.68 * pulse})`);
             g.addColorStop(1, 'rgba(245, 158, 11, 0)');
             ctx.fillStyle = g;
             ctx.beginPath();
             ctx.arc(lampX, lampY, glowR, 0, Math.PI * 2);
             ctx.fill();
-          } else if (
-            lampBloomAmt > 0.02 ||
-            (incLane > 0 && isPreviewActive)
-          ) {
-            const softR = Math.max(8, (16 + 14 * lampBloomAmt) * L.boatScale);
-            const g = ctx.createRadialGradient(
-              lampX,
-              lampY,
-              1,
-              lampX,
-              lampY,
-              softR,
-            );
-            g.addColorStop(
-              0,
-              `rgba(254, 240, 138, ${(0.48 + 0.44 * lampBloomAmt).toFixed(2)})`,
-            );
-            g.addColorStop(1, 'rgba(251, 191, 36, 0)');
-            ctx.fillStyle = g;
-            ctx.beginPath();
-            ctx.arc(lampX, lampY, softR, 0, Math.PI * 2);
-            ctx.fill();
+
+            if (isSettledLitNow && lampBloomAmt > 0.02) {
+              const achProg = 1 - Math.max(0, Math.min(1, lampBloomRem / 480));
+              const achR = Math.max(6, (8 + 18 * achProg) * L.boatScale);
+              ctx.strokeStyle = `rgba(255, 249, 226, ${(0.88 * (1 - achProg * 0.72)).toFixed(2)})`;
+              ctx.lineWidth = Math.max(1.3, (2.4 - 1.1 * achProg) * L.boatScale);
+              ctx.beginPath();
+              ctx.arc(lampX, lampY, achR, 0, Math.PI * 2);
+              ctx.stroke();
+            }
           }
 
-          // Crisp brass-rimmed lamp indicator orb on the hull
-          const orbR = Math.max(3.6, (5.2 + 1.2 * lampBloomAmt) * L.boatScale);
+          // Crisp brass-rimmed bow lamp orb strictly reflecting actual lit state (no preview pre-lighting)
+          const orbR = Math.max(3.5, (4.8 + 1.2 * lampBloomAmt) * L.boatScale);
           ctx.beginPath();
           ctx.arc(lampX, lampY, orbR, 0, Math.PI * 2);
-          ctx.fillStyle =
-            isAlreadyLit || isSettledLitNow
-              ? '#fffbeb'
-              : willLightNow || lampBloomAmt > 0.2
-                ? '#fde047'
-                : incLane > 0 && isPreviewActive
-                  ? '#f59e0b'
-                  : '#334155';
+          ctx.fillStyle = isDeckCurrentlyLit ? '#fff9e2' : '#465f78';
           ctx.fill();
-          ctx.lineWidth = 1.6;
-          ctx.strokeStyle =
-            isAlreadyLit || isSettledLitNow || willLightNow || lampBloomAmt > 0.2
-              ? '#fef08a'
-              : '#d4a359';
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = isDeckCurrentlyLit ? '#fbbf24' : '#9c7a3d';
           ctx.stroke();
 
           if (boat.status === 'DRIFTING') {
@@ -9822,27 +10524,23 @@ export default function App() {
             let tagText = `${sym} ${remBefore}`;
             let beforeText = '';
             let afterText = '';
-            let confirmedLit = false;
-            let previewRescue = false;
+            let laneClearedFlag = false;
             let previewPartial = false;
 
             if (isAlreadyLit) {
               tagText = `${sym} ✓`;
-              confirmedLit = true;
+              laneClearedFlag = true;
             } else if (laneHitByBeam) {
               if (remAfter === 0) {
                 tagText = `${sym} ✓`;
-                confirmedLit = true;
+                laneClearedFlag = true;
               } else {
                 tagText = `${sym} ${remAfter}`;
               }
             } else if (isPreviewActive && incLane > 0) {
               if (remAfter === 0) {
-                mode = 'transition';
-                beforeText = `${sym} ${remBefore}`;
-                afterText = '✓';
-                tagText = `${sym} ${remBefore}→✓`;
-                previewRescue = true;
+                tagText = `${sym} ✓`;
+                laneClearedFlag = true;
               } else if (remAfter < remBefore) {
                 mode = 'transition';
                 beforeText = `${sym} ${remBefore}`;
@@ -9852,12 +10550,23 @@ export default function App() {
               }
             }
 
+            const compactText = laneClearedFlag
+              ? `${sym} ✓`
+              : `${sym} ${remBefore}`;
             const basePillH = Math.max(22, Math.min(26, L.tagH - 1));
             const typo = computeTagTypography(
               mode,
               tagText,
               beforeText,
               afterText,
+              L.tagFontPx,
+              basePillH,
+            );
+            const compactTypo = computeTagTypography(
+              'single',
+              compactText,
+              '',
+              '',
               L.tagFontPx,
               basePillH,
             );
@@ -9888,17 +10597,20 @@ export default function App() {
               afterText,
               fontPx: typo.fontPx,
               arrowFontPx: typo.arrowFontPx,
-              canSave: confirmedLit,
-              previewRescue,
+              compactText,
+              compactFontPx: compactTypo.fontPx,
+              canSave: Boolean(canSave && laneClearedFlag),
+              previewRescue: false,
               previewPartial,
               settlePulseKey: `${boat.uid}_${lane}`,
               isInspected,
-              isLinerPartialLit: confirmedLit || previewRescue,
+              isLinerBadge: true,
+              isLinerPartialLit: laneClearedFlag,
             });
           }
         }
 
-        // Top Ready-for-Rescue / Rescued crown pill for the Ocean Liner
+        // Top Ready-for-Rescue / Rescued crown pill for the Ocean Liner (deferred above all boats & behind deadline pill)
         let linerCrownRect: SkyTagRect | undefined;
         if (
           (boat.status === 'DRIFTING' && canSave) ||
@@ -9924,20 +10636,15 @@ export default function App() {
             right: tagX + tagW + 2,
             bottom: tagY + pillH + 2,
           };
-          ctx.save();
-          ctx.shadowColor = '#fde047';
-          ctx.shadowBlur = 12;
-          drawRoundedRect(ctx, tagX, tagY, tagW, pillH, 9);
-          ctx.fillStyle = '#ca8a04';
-          ctx.fill();
-          ctx.restore();
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = '#fef08a';
-          ctx.stroke();
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillStyle = '#fffbeb';
-          ctx.fillText(crownLabel, tagX + tagW / 2, tagY + pillH / 2 + 0.5);
+          pendingLinerCrownPill = {
+            label: crownLabel,
+            fontPx,
+            tagX,
+            tagY,
+            tagW,
+            pillH,
+            alpha: boat.alpha,
+          };
         }
 
         // Ocean Liner remaining turns pill (rendered after lane tags to guarantee 0px overlap)
@@ -10044,21 +10751,23 @@ export default function App() {
         }
 
         if (isInspected && boat.status === 'DRIFTING') {
-          ctx.strokeStyle = '#67e8f9';
-          ctx.lineWidth = 2.5;
-          ctx.setLineDash([6, 4]);
+          const selPulse = 0.72 + 0.28 * Math.sin(s.timeSec * 5.2);
+          const rxSel = Math.max(0, drawW * 0.57);
+          const rySel = Math.max(0, drawH * 0.49);
+          ctx.save();
+          ctx.shadowColor = '#22d3ee';
+          ctx.shadowBlur = 13 * selPulse;
+          ctx.strokeStyle = `rgba(34, 211, 238, ${(0.45 * selPulse).toFixed(2)})`;
+          ctx.lineWidth = 5.5;
           ctx.beginPath();
-          ctx.ellipse(
-            bx,
-            midY,
-            Math.max(0, drawW * 0.56),
-            Math.max(0, drawH * 0.48),
-            0,
-            0,
-            Math.PI * 2,
-          );
+          ctx.ellipse(bx, midY, rxSel + 2.5, rySel + 2.5, 0, 0, Math.PI * 2);
           ctx.stroke();
-          ctx.setLineDash([]);
+          ctx.strokeStyle = '#a5f3fc';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.ellipse(bx, midY, rxSel, rySel, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
         }
 
         // Per-side sail illumination halos behind the SVG (both during preview & Shine impact)
@@ -10237,41 +10946,46 @@ export default function App() {
             let tagText = `${remBefore}`;
             let beforeText = '';
             let afterText = '';
-            let confirmedLit = false;
-            let previewRescue = false;
+            let sideClearedFlag = false;
             let previewPartial = false;
 
             if (isAlreadyLit) {
               tagText = '✓';
-              confirmedLit = true;
+              sideClearedFlag = true;
             } else if (sideHitByBeam) {
               if (remAfter === 0) {
                 tagText = '✓';
-                confirmedLit = true;
+                sideClearedFlag = true;
               } else {
                 tagText = `${remAfter}`;
               }
             } else if (isPreviewActive && incSide > 0) {
               if (remAfter === 0) {
-                mode = 'transition';
-                beforeText = `${remBefore}`;
-                afterText = '✓';
-                tagText = `${remBefore} → ✓`;
-                previewRescue = true;
+                tagText = '✓';
+                sideClearedFlag = true;
               } else if (remAfter < remBefore) {
                 mode = 'transition';
                 beforeText = `${remBefore}`;
                 afterText = `${remAfter}`;
-                tagText = `${remBefore} → ${remAfter}`;
+                tagText = `${remBefore}→${remAfter}`;
                 previewPartial = true;
               }
             }
 
+            const compactText = sideClearedFlag ? '✓' : `${remBefore}`;
             const typo = computeTagTypography(
               mode,
               tagText,
               beforeText,
               afterText,
+              L.tagFontPx,
+              L.tagH,
+            );
+            const compactTypo = computeTagTypography(
+              'single',
+              compactText,
+              '',
+              '',
               L.tagFontPx,
               L.tagH,
             );
@@ -10299,11 +11013,14 @@ export default function App() {
               afterText,
               fontPx: typo.fontPx,
               arrowFontPx: typo.arrowFontPx,
-              canSave: confirmedLit,
-              previewRescue,
+              compactText,
+              compactFontPx: compactTypo.fontPx,
+              canSave: Boolean(canSave && sideClearedFlag),
+              previewRescue: false,
               previewPartial,
               settlePulseKey: `${boat.uid}_side${si}`,
               isInspected,
+              isTwinSideCleared: sideClearedFlag,
             });
           }
         }
@@ -10500,23 +11217,41 @@ export default function App() {
         ctx.stroke();
       }
 
-      // Inspected boat highlight ring
+      // Inspected boat unmistakable selection halo + crisp cyan-white ring
       if (isInspected && boat.status === 'DRIFTING') {
-        ctx.strokeStyle = '#67e8f9';
-        ctx.lineWidth = 2.5;
-        ctx.setLineDash([5, 4]);
-        ctx.beginPath();
-        ctx.ellipse(
+        const selPulse = 0.72 + 0.28 * Math.sin(s.timeSec * 5.2);
+        const rxSel = Math.max(0, drawW * (metrics.ringRxFactor + 0.06));
+        const rySel = Math.max(0, drawH * (metrics.ringRyFactor + 0.06));
+        ctx.save();
+        const selAura = ctx.createRadialGradient(
           bx,
           ringCenterY,
-          Math.max(0, drawW * (metrics.ringRxFactor + 0.04)),
-          Math.max(0, drawH * (metrics.ringRyFactor + 0.04)),
-          0,
-          0,
-          Math.PI * 2,
+          Math.max(1, rxSel * 0.25),
+          bx,
+          ringCenterY,
+          Math.max(2, rxSel * 1.25),
         );
+        selAura.addColorStop(0, `rgba(34, 211, 238, ${(0.32 * selPulse).toFixed(2)})`);
+        selAura.addColorStop(1, 'rgba(34, 211, 238, 0)');
+        ctx.fillStyle = selAura;
+        ctx.beginPath();
+        ctx.ellipse(bx, ringCenterY, rxSel * 1.25, rySel * 1.25, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.shadowColor = '#22d3ee';
+        ctx.shadowBlur = 12 * selPulse;
+        ctx.strokeStyle = `rgba(34, 211, 238, ${(0.55 * selPulse).toFixed(2)})`;
+        ctx.lineWidth = 5.0;
+        ctx.beginPath();
+        ctx.ellipse(bx, ringCenterY, rxSel + 2, rySel + 2, 0, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.setLineDash([]);
+
+        ctx.strokeStyle = '#a5f3fc';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.ellipse(bx, ringCenterY, rxSel, rySel, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
       }
 
       // Lit lantern glow
@@ -10748,7 +11483,11 @@ export default function App() {
           const hullAnchorY = by + laneWaterlineOffset - 1 * L.boatScale;
           const borderWidth = 2;
 
-          if (hitByBeam && afterCount <= 0) {
+          const isConvoyFullRescue =
+            (hitByBeam || isPreviewPhaseForBoat) &&
+            deliveredNow > 0 &&
+            afterCount <= 0;
+          if (isConvoyFullRescue) {
             const typo = computeTagTypography(
               'single',
               '✓',
@@ -10776,6 +11515,8 @@ export default function App() {
               tagText: '✓',
               fontPx: typo.fontPx,
               arrowFontPx: typo.arrowFontPx,
+              compactText: '✓',
+              compactFontPx: typo.fontPx,
               canSave: true,
               settlePulseKey: boat.uid,
               isInspected,
@@ -10792,8 +11533,18 @@ export default function App() {
               delivered: hitByBeam ? 0 : deliveredNow,
               isPreview: showPreview,
             });
-            const isFullRescuePreview =
-              showPreview && deliveredNow > 0 && afterCount <= 0;
+            const compactLabel =
+              curLang === 'ja'
+                ? `${effectiveRemCount}隻`
+                : `${effectiveRemCount}b`;
+            const compactTypo = computeTagTypography(
+              'single',
+              compactLabel,
+              '',
+              '',
+              L.tagFontPx,
+              L.tagH,
+            );
             const line1FontPx = Math.max(
               10.5,
               Math.min(12.5, Math.round(L.tagFontPx * 0.56)),
@@ -10802,9 +11553,7 @@ export default function App() {
               9.5,
               Math.min(11.5, Math.round(L.tagFontPx * 0.51)),
             );
-            const innerHeight = isFullRescuePreview
-              ? Math.max(22, L.tagH - 2)
-              : Math.round(line1FontPx + line2FontPx + 9);
+            const innerHeight = Math.round(line1FontPx + line2FontPx + 9);
             const outerH = innerHeight + borderWidth * 2;
             pendingDriftingTags.push({
               boat,
@@ -10826,11 +11575,13 @@ export default function App() {
                 : lines.line1,
               line1Text: lines.line1,
               line2Text: lines.line2,
-              line1FontPx: isFullRescuePreview ? line1FontPx + 1 : line1FontPx,
+              line1FontPx,
               line2FontPx,
               fontPx: line1FontPx,
+              compactText: compactLabel,
+              compactFontPx: compactTypo.fontPx,
               canSave: false,
-              previewRescue: isFullRescuePreview,
+              previewRescue: false,
               previewPartial: showPreview && deliveredNow > 0 && afterCount > 0,
               convoyRescuingPreview:
                 showPreview && deliveredNow > 0 && afterCount < remCount,
@@ -10850,16 +11601,14 @@ export default function App() {
         let beforeText = '';
         let afterText = '';
         let separatorText: string | undefined;
-        let confirmedRescue = false;
-        let previewRescue = false;
+        let rescueGlowFlag = false;
         let previewPartial = false;
-        let isFogInsufficient = false;
 
         if (hitByBeam) {
-          // Beam has reached this boat during Shine: settle cleanly to confirmed value (zero flicker!)
+          // Beam has reached this boat during Shine: settle cleanly to confirmed value
           if (willRescueThisBoat) {
             tagText = '✓';
-            confirmedRescue = true;
+            rescueGlowFlag = true;
           } else if (isFog) {
             tagText = `≥${Math.max(0, Math.trunc(boat.reqLight))}`;
           } else if (boat.singleShot || alloc?.absorbedByFog) {
@@ -10872,21 +11621,15 @@ export default function App() {
             tagText = `${settledVal}`;
           }
         } else if (isPreviewPhaseForBoat && alloc) {
-          // Adjustment preview (and pre-impact window during Shine)
+          // Post-spin preview:
+          // - Returning boats show concise ✓ with focused warm gold rescue glow
+          // - Partial-hit non-rescuing boats show compact 12→8 without rescue glow
+          // - 0-light & insufficient Fog boats keep original calm tag (12, ≥5, ≥6) without rescue glow
           if (willRescueThisBoat) {
-            mode = 'transition';
-            beforeText = baseTagStr;
-            afterText = '✓';
-            separatorText = '→';
-            tagText = `${baseTagStr} → ✓`;
-            previewRescue = true;
-          } else if (isFog && absorbedByFog) {
-            mode = 'transition';
-            beforeText = baseTagStr;
-            afterText = '✕';
-            separatorText = '';
-            tagText = `${baseTagStr} ✕`;
-            isFogInsufficient = true;
+            tagText = '✓';
+            rescueGlowFlag = true;
+          } else if (isFog) {
+            tagText = baseTagStr;
           } else if (
             !boat.singleShot &&
             alloc.incomingLight > 0 &&
@@ -10897,27 +11640,28 @@ export default function App() {
             beforeText = baseTagStr;
             afterText = `${Math.max(0, Math.trunc(alloc.remainingAfter))}`;
             separatorText = '→';
-            tagText = `${beforeText} → ${afterText}`;
+            tagText = `${beforeText}→${afterText}`;
             previewPartial = true;
           } else {
-            tagText = formatBoatNeedsTag(
-              curLang,
-              remaining,
-              boat.singleShot,
-              boat.reqLight,
-              isUrgentBoat,
-              false,
-              boat.kind,
-              absorbedByFog,
-            );
+            tagText = baseTagStr;
           }
         }
 
+        // Crowded-lane compact priority label: 1. ✓ (rescue), 2. ≥N (fog), 3. remaining light
+        const compactText = rescueGlowFlag ? '✓' : baseTagStr;
         const typo = computeTagTypography(
           mode,
           tagText,
           beforeText,
           afterText,
+          L.tagFontPx,
+          L.tagH,
+        );
+        const compactTypo = computeTagTypography(
+          'single',
+          compactText,
+          '',
+          '',
           L.tagFontPx,
           L.tagH,
         );
@@ -10949,10 +11693,12 @@ export default function App() {
           separatorText,
           fontPx: typo.fontPx,
           arrowFontPx: typo.arrowFontPx,
-          canSave: confirmedRescue,
-          previewRescue,
+          compactText,
+          compactFontPx: compactTypo.fontPx,
+          canSave: rescueGlowFlag,
+          previewRescue: false,
           previewPartial,
-          isFogInsufficient,
+          isFogInsufficient: false,
           settlePulseKey: boat.uid,
           absorbedByFog,
           isInspected,
@@ -11049,6 +11795,9 @@ export default function App() {
         line2FontPx: t.line2FontPx,
         fontPx: t.fontPx,
         arrowFontPx: t.arrowFontPx,
+        compactText: t.compactText,
+        compactFontPx: t.compactFontPx,
+        compactInnerHeight: Math.max(21, Math.min(24, L.tagH - 2)),
         innerHeight: t.innerHeight,
         borderWidth: t.borderWidth,
         preferredTopY: t.preferredTopY,
@@ -11153,7 +11902,8 @@ export default function App() {
           settleAmt = Math.sin(pt * Math.PI);
         }
         const isFogAbsorbFlash = Boolean(settlePulse?.isFogAbsorb);
-        const tagCenterX = tagX + tagW / 2;
+        const tagCenterX =
+          tagX + tagW / 2 + (t.isLinerBadge || t.boat.kind === 'liner' ? 1 : 0);
         const tagCenterY = tagY + pillH / 2;
 
         ctx.save();
@@ -11165,26 +11915,25 @@ export default function App() {
           ctx.translate(-tagCenterX, -tagCenterY);
         }
 
+        const isLinerTag = Boolean(t.isLinerBadge || t.boat.kind === 'liner');
         if (t.canSave) {
+          // Focused luminous warm gold rescue glow strictly on boats returning home
           ctx.save();
-          ctx.shadowColor = '#fde047';
-          ctx.shadowBlur = 12 + 6 * settleAmt;
+          ctx.shadowColor = t.isInspected ? '#22d3ee' : '#fde047';
+          ctx.shadowBlur = 13 + 6 * settleAmt;
           drawRoundedRect(ctx, tagX, tagY, tagW, pillH, pillR);
-          ctx.fillStyle =
-            t.boat.kind === 'liner' ? 'rgba(11, 24, 44, 0.97)' : '#ca8a04';
+          ctx.fillStyle = isLinerTag ? '#b45309' : '#ca8a04';
           ctx.fill();
           ctx.restore();
-          ctx.lineWidth = t.boat.kind === 'liner' ? 2.2 : 2;
-          ctx.strokeStyle = t.isInspected ? '#67e8f9' : '#fef08a';
+          ctx.lineWidth = t.isInspected ? 2.6 : 2.1;
+          ctx.strokeStyle = t.isInspected ? '#a5f3fc' : '#fef08a';
           ctx.stroke();
         } else {
           if (isFogBoat) {
             ctx.save();
             ctx.strokeStyle = isFogAbsorbFlash
               ? 'rgba(125, 211, 252, 0.92)'
-              : t.absorbedByFog
-                ? 'rgba(125, 211, 252, 0.72)'
-                : 'rgba(148, 163, 184, 0.62)';
+              : 'rgba(148, 163, 184, 0.62)';
             ctx.lineWidth = 1.25;
             ctx.setLineDash([3, 2.5]);
             drawRoundedRect(
@@ -11200,60 +11949,74 @@ export default function App() {
             ctx.restore();
           }
 
-          if (t.previewRescue || settleAmt > 0.05) {
+          if (t.isInspected) {
+            ctx.save();
+            ctx.shadowColor = '#22d3ee';
+            ctx.shadowBlur = 11;
+            drawRoundedRect(ctx, tagX, tagY, tagW, pillH, pillR);
+            ctx.fillStyle = isLinerTag
+              ? 'rgba(16, 36, 66, 0.98)'
+              : 'rgba(11, 24, 44, 0.98)';
+            ctx.fill();
+            ctx.restore();
+          } else if (settleAmt > 0.05) {
             ctx.save();
             ctx.shadowColor = isFogAbsorbFlash
               ? 'rgba(125, 211, 252, 0.78)'
-              : t.previewRescue
-                ? 'rgba(253, 224, 71, 0.65)'
-                : 'rgba(254, 240, 138, 0.75)';
-            ctx.shadowBlur = t.previewRescue ? 9 : 10 * settleAmt;
+              : 'rgba(254, 240, 138, 0.65)';
+            ctx.shadowBlur = 9 * settleAmt;
             drawRoundedRect(ctx, tagX, tagY, tagW, pillH, pillR);
             ctx.fillStyle = isFogAbsorbFlash
               ? 'rgba(14, 34, 56, 0.97)'
-              : t.previewRescue
-                ? 'rgba(22, 30, 44, 0.97)'
+              : isLinerTag
+                ? 'rgba(15, 33, 60, 0.97)'
                 : 'rgba(11, 24, 44, 0.97)';
             ctx.fill();
             ctx.restore();
           } else {
             drawRoundedRect(ctx, tagX, tagY, tagW, pillH, pillR);
-            ctx.fillStyle = 'rgba(11, 24, 44, 0.97)';
+            ctx.fillStyle = isLinerTag
+              ? 'rgba(15, 33, 60, 0.97)'
+              : 'rgba(11, 24, 44, 0.97)';
             ctx.fill();
           }
 
           ctx.lineWidth = t.isInspected
-            ? 2.2
-            : t.previewRescue || settleAmt > 0.15
+            ? 2.6
+            : isLinerTag
               ? 1.9
-              : isTagUrgent
+              : settleAmt > 0.15
                 ? 1.8
-                : isFogBoat || t.previewPartial
-                  ? 1.55
-                  : 1.3;
+                : isTagUrgent
+                  ? 1.8
+                  : isFogBoat || t.previewPartial
+                    ? 1.5
+                    : 1.3;
           ctx.strokeStyle = t.isInspected
             ? '#67e8f9'
-            : t.previewRescue
-              ? '#fde047'
-              : isFogAbsorbFlash && settleAmt > 0.12
-                ? '#7dd3fc'
-                : settleAmt > 0.15
-                  ? '#fef08a'
-                  : isTagUrgent
-                    ? '#ff6b5a'
-                    : isFogBoat
-                      ? t.absorbedByFog
-                        ? '#7dd3fc'
-                        : '#94a3b8'
-                      : t.previewPartial
-                        ? '#f4c563'
-                        : '#e6d2a2';
+            : isFogAbsorbFlash && settleAmt > 0.12
+              ? '#7dd3fc'
+              : settleAmt > 0.15
+                ? '#fef08a'
+                : isTagUrgent
+                  ? '#ff6b5a'
+                  : isLinerTag
+                    ? t.isLinerPartialLit
+                      ? '#facc15'
+                      : '#d4a359'
+                    : t.isTwinSideCleared
+                      ? '#facc15'
+                      : isFogBoat
+                        ? '#94a3b8'
+                        : t.previewPartial
+                          ? '#d6b46c'
+                          : '#94a3b8';
           ctx.stroke();
 
           if (isFogBoat) {
             ctx.beginPath();
-            ctx.arc(tagX + tagW - 2.5, tagY + 2.5, 2.8, 0, Math.PI * 2);
-            ctx.fillStyle = t.absorbedByFog ? '#7dd3fc' : '#cbd5e1';
+            ctx.arc(tagX + tagW - 2.5, tagY + 2.5, 2.6, 0, Math.PI * 2);
+            ctx.fillStyle = isFogAbsorbFlash ? '#7dd3fc' : '#cbd5e1';
             ctx.fill();
             ctx.lineWidth = 1;
             ctx.strokeStyle = '#0b182c';
@@ -11261,22 +12024,64 @@ export default function App() {
           }
         }
 
+        // Unified Ocean Liner gold-navy accent bar inside left edge of Ⅰ/Ⅱ/Ⅲ badges
+        if (isLinerTag) {
+          ctx.save();
+          drawRoundedRect(
+            ctx,
+            tagX + 2.5,
+            tagY + 3.5,
+            2.4,
+            Math.max(6, pillH - 7),
+            1.2,
+          );
+          ctx.fillStyle =
+            t.canSave || t.isLinerPartialLit ? '#fef08a' : '#d4a359';
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Crisp double outer selection rim on sea tag when this boat is selected
+        if (t.isInspected) {
+          ctx.save();
+          drawRoundedRect(
+            ctx,
+            tagX - 2.2,
+            tagY - 2.2,
+            tagW + 4.4,
+            pillH + 4.4,
+            pillR + 1.8,
+          );
+          ctx.strokeStyle = 'rgba(165, 243, 252, 0.9)';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.restore();
+        }
+
         ctx.textBaseline = 'middle';
-        if (
+        if (layout.usedCompactLabel) {
+          ctx.font = `900 ${layout.displayFontPx}px "Zen Maru Gothic", system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillStyle = t.canSave
+            ? '#fffbeb'
+            : t.isLinerPartialLit || t.isTwinSideCleared
+              ? '#fde047'
+              : '#faf3e0';
+          ctx.fillText(layout.displayText, tagCenterX, tagCenterY + 0.5);
+        } else if (
           t.mode === 'transition' &&
           t.beforeText !== undefined &&
           t.afterText !== undefined
         ) {
           const sepText = t.separatorText ?? '→';
           const arrowPx =
-            t.arrowFontPx ?? Math.max(10, Math.round(t.fontPx * 0.84));
+            t.arrowFontPx ?? Math.max(9.5, Math.round(t.fontPx * 0.84));
           ctx.font = `900 ${t.fontPx}px "Zen Maru Gothic", system-ui, sans-serif`;
           const beforeW = ctx.measureText(t.beforeText).width;
           const afterW = ctx.measureText(t.afterText).width;
           ctx.font = `800 ${arrowPx}px "Zen Maru Gothic", system-ui, sans-serif`;
           const arrowW = sepText.length > 0 ? ctx.measureText(sepText).width : 0;
-          const gap =
-            sepText.length > 0 ? (t.boat.kind === 'liner' ? 1.5 : 2.5) : 3;
+          const gap = sepText.length > 0 ? 1.2 : 2.5;
           const totalW =
             sepText.length > 0
               ? beforeW + gap + arrowW + gap + afterW
@@ -11291,19 +12096,13 @@ export default function App() {
 
           if (sepText.length > 0) {
             ctx.font = `800 ${arrowPx}px "Zen Maru Gothic", system-ui, sans-serif`;
-            ctx.fillStyle = t.previewRescue
-              ? '#fde68a'
-              : 'rgba(244, 197, 99, 0.9)';
+            ctx.fillStyle = 'rgba(244, 197, 99, 0.9)';
             ctx.fillText(sepText, drawX, tagCenterY + 0.5);
             drawX += arrowW + gap;
           }
 
           ctx.font = `900 ${t.fontPx}px "Zen Maru Gothic", system-ui, sans-serif`;
-          ctx.fillStyle = t.isFogInsufficient
-            ? '#fda4af'
-            : t.previewRescue
-              ? '#fde047'
-              : '#fef08a';
+          ctx.fillStyle = '#fef08a';
           ctx.fillText(t.afterText, drawX, tagCenterY + 0.5);
         } else if (t.mode === 'multiline') {
           const l1 = t.line1Text ?? t.tagText;
@@ -11313,7 +12112,7 @@ export default function App() {
           ctx.textAlign = 'center';
           if (l2.length === 0) {
             ctx.font = `900 ${f1}px "Zen Maru Gothic", system-ui, sans-serif`;
-            ctx.fillStyle = t.previewRescue ? '#fde047' : '#faf3e0';
+            ctx.fillStyle = '#faf3e0';
             ctx.fillText(l1, tagCenterX, tagCenterY + 0.5);
           } else {
             const line1Y = tagY + pillH * 0.31;
@@ -11328,16 +12127,15 @@ export default function App() {
         } else {
           ctx.font = `900 ${t.fontPx}px "Zen Maru Gothic", system-ui, sans-serif`;
           ctx.textAlign = 'center';
-          ctx.fillStyle =
-            t.canSave && t.boat.kind === 'liner'
+          ctx.fillStyle = t.canSave
+            ? '#fffbeb'
+            : t.isLinerPartialLit || t.isTwinSideCleared
               ? '#fde047'
-              : t.canSave
-                ? '#fffbeb'
-                : isFogAbsorbFlash && settleAmt > 0.2
-                  ? '#e0f2fe'
-                  : settleAmt > 0.25
-                    ? '#fffbeb'
-                    : '#faf3e0';
+              : isFogAbsorbFlash && settleAmt > 0.2
+                ? '#e0f2fe'
+                : settleAmt > 0.25
+                  ? '#fffbeb'
+                  : '#faf3e0';
           ctx.fillText(t.tagText, tagCenterX, tagCenterY + 0.5);
         }
         ctx.restore();
@@ -11423,6 +12221,29 @@ export default function App() {
     }
     tagSlotBindingsRef.current = nextAllBindings;
 
+    // Ocean Liner Ready-for-Rescue / Rescued Crown Pill (strictly above all boats & lane hulls)
+    if (pendingLinerCrownPill) {
+      const cp = pendingLinerCrownPill;
+      ctx.save();
+      ctx.globalAlpha = cp.alpha;
+      ctx.save();
+      ctx.shadowColor = '#fde047';
+      ctx.shadowBlur = 12;
+      drawRoundedRect(ctx, cp.tagX, cp.tagY, cp.tagW, cp.pillH, 9);
+      ctx.fillStyle = '#ca8a04';
+      ctx.fill();
+      ctx.restore();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#fef08a';
+      ctx.stroke();
+      ctx.font = `900 ${cp.fontPx}px "Zen Maru Gothic", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fffbeb';
+      ctx.fillText(cp.label, cp.tagX + cp.tagW / 2, cp.tagY + cp.pillH / 2 + 0.5);
+      ctx.restore();
+    }
+
     // Ocean Liner Turn-Deadline Badge: distinct warm amber-bordered clock pill placed above the Liner's bow/bridge
     if (pendingLinerTurnsPill) {
       const lp = pendingLinerTurnsPill;
@@ -11440,8 +12261,8 @@ export default function App() {
       ctx.font = `900 ${turnsFontPx}px "Zen Maru Gothic", system-ui, sans-serif`;
       const turnsTextW = ctx.measureText(turnsText).width;
       const turnsTagW = Math.max(
-        56,
-        Math.min(118, Math.ceil(turnsTextW + clockSpace + 12)),
+        64,
+        Math.min(144, Math.ceil(turnsTextW + clockSpace + 14)),
       );
 
       const avoidTopRects: SkyTagRect[] = [
@@ -11697,118 +12518,286 @@ export default function App() {
   const canLockNow = turnPhaseUI === 'READY_TO_SPIN';
 
   const isIlluminating = turnPhaseUI === 'ILLUMINATING';
+  const activeShineOptics =
+    isIlluminating && simRef.current.shineAnim
+      ? simRef.current.shineAnim.optics
+      : solutionUI;
   const shinePhases = computeShinePhaseIntensities(
-    isIlluminating && shineElapsedMsUI >= 0,
-    shineElapsedMsUI,
-    solutionUI.laneOutputs,
+    isIlluminating && shineProgressUI >= 0,
+    shineProgressUI,
+    activeShineOptics.laneOutputs,
   );
   const pilotGlowActive =
-    isIlluminating && shineElapsedMsUI >= 0 && shineElapsedMsUI <= 240;
+    isIlluminating && shineProgressUI >= 0 && shineProgressUI <= 0.22;
   const activeNozzles: [boolean, boolean, boolean] = [
-    shinePhases.lensGlow[0] > 0.15,
-    shinePhases.lensGlow[1] > 0.15,
-    shinePhases.lensGlow[2] > 0.15,
+    shinePhases.lensGlow[0] > 0.12,
+    shinePhases.lensGlow[1] > 0.12,
+    shinePhases.lensGlow[2] > 0.12,
   ];
   const showKeyboardHints = !showTouchControls && !isMobile;
+
+  // Non-blocking floating per-lane ordered allocation & Ocean Liner detail panel inside the Sea container.
+  // Leaves all reel ▲▼ buttons below visible & interactive so nudging updates every row in real time!
+  const renderSeaInspectionPopover = () => {
+    if (
+      gameState.status !== 'PLAYING' ||
+      turnPhaseUI === 'WORKSHOP' ||
+      turnPhaseUI === 'SPINNING' ||
+      (!inspectedBoatInfoUI && inspectedLaneUI === null)
+    ) {
+      return null;
+    }
+
+    const b = inspectedBoatInfoUI;
+    const focusLane: LaneIndex =
+      inspectedLaneUI ?? (b ? (b.kind === 'liner' ? 1 : b.lane) : 0);
+    const laneSteps = allocationUI.laneOrder[focusLane] ?? [];
+    const laneOut = solutionUI.laneOutputs[focusLane] ?? 0;
+    const laneSurplus = allocationUI.laneSurplus[focusLane] ?? 0;
+    const headerLabel = formatLanePanelHeader(lang, focusLane, laneOut);
+    const isLinerSelected = Boolean(b && b.kind === 'liner' && b.laneRemaining);
+    const linerTurns =
+      b && b.kind === 'liner' ? getOceanLinerTurnsLeft(b.grace) : null;
+    const dockPositionClass =
+      focusLane === 2 && !isLinerSelected ? 'top-1.5' : 'bottom-1.5';
+
+    return (
+      <div
+        data-testid="boat-lane-detail-popover"
+        data-focus-lane={focusLane}
+        onPointerDown={(e) => e.stopPropagation()}
+        className={`absolute inset-x-1.5 ${dockPositionClass} z-[15] max-h-[calc(100%-8px)] overflow-hidden rounded-xl bg-[#071326]/97 border-2 border-amber-300/85 shadow-[0_8px_24px_rgba(0,0,0,0.82)] flex flex-col`}>
+        {/* Pinned Header: Lane Switcher Tabs (Ⅰ / Ⅱ / Ⅲ) + Exact Output Readout + Close Button */}
+        <div className="shrink-0 px-2.5 pt-2 pb-1.5 border-b border-amber-400/30 flex items-center justify-between gap-1.5 min-w-0 bg-[#0a1a33]/95">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <div
+              role="tablist"
+              aria-label={txt.laneDetailsBtn}
+              className="inline-flex items-center gap-0.5 rounded-lg bg-[#050d1b] p-0.5 border border-amber-500/40 shrink-0">
+              {([0, 1, 2] as const).map((lIdx) => {
+                const isActive = focusLane === lIdx;
+                const boatCount = allocationUI.laneOrder[lIdx]?.length ?? 0;
+                return (
+                  <button
+                    key={lIdx}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    data-testid={`lane-detail-tab-${lIdx}`}
+                    onClick={() => selectLaneTab(lIdx)}
+                    className={`min-w-[28px] h-[24px] px-1.5 rounded-md font-sans text-[11px] font-black leading-none flex items-center justify-center gap-0.5 transition-colors ${
+                      isActive
+                        ? 'bg-amber-400 text-slate-950 shadow-sm'
+                        : 'text-amber-100/85 hover:bg-slate-800/90'
+                    }`}>
+                    <span>{LANE_SYMBOLS[lIdx]}</span>
+                    {boatCount > 0 && (
+                      <span
+                        className={`text-[9px] font-bold ${
+                          isActive ? 'text-slate-900' : 'text-amber-300/80'
+                        }`}>
+                        {boatCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <span
+              data-testid="lane-detail-header"
+              className="font-sans text-[12px] sm:text-[13px] font-black text-amber-200 tabular-nums whitespace-nowrap">
+              {headerLabel}
+            </span>
+          </div>
+          <button
+            type="button"
+            data-testid="inspection-detail-close"
+            aria-label={txt.close}
+            onClick={clearInspection}
+            className="w-7 h-7 shrink-0 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-500 text-amber-100 flex items-center justify-center transition-colors">
+            <X size={14} />
+          </button>
+        </div>
+
+        {/* Scrollable Body (overflow-y-auto, zero truncation, scrolls cleanly to the very last row) */}
+        <div
+          data-testid="lane-detail-scroll-body"
+          className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-contain px-2.5 py-2 flex flex-col gap-1.5">
+          {/* Dedicated 3-Lane Ocean Liner Summary Card when Ocean Liner is selected */}
+          {isLinerSelected && b && b.laneRemaining && (
+            <div
+              data-testid="ocean-liner-summary-card"
+              className="rounded-lg bg-[#0d2240]/95 border border-amber-400/75 px-2.5 py-1.5 flex flex-col gap-1">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+                <span className="font-sans text-[11.5px] sm:text-xs font-black text-amber-200 whitespace-normal">
+                  {getListBoatName('liner', lang)}
+                </span>
+                {b.canSave ? (
+                  <span
+                    data-testid="liner-all-clear-badge"
+                    className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-sans text-[10px] font-black leading-none whitespace-nowrap">
+                    {txt.linerAllClearBadge}
+                  </span>
+                ) : (
+                  linerTurns !== null && (
+                    <span
+                      data-testid="liner-turns-badge"
+                      className={`px-1.5 py-0.5 rounded font-sans text-[10px] font-black leading-none border whitespace-nowrap ${
+                        linerTurns <= 2
+                          ? 'bg-rose-950 border-rose-400 text-rose-200'
+                          : 'bg-amber-950 border-amber-400 text-amber-100'
+                      }`}>
+                      {formatOceanLinerTurnsLeft(
+                        lang,
+                        linerTurns,
+                        linerTurns <= 2,
+                      )}
+                    </span>
+                  )
+                )}
+              </div>
+              <div className="flex flex-col gap-0.5">
+                {([0, 1, 2] as const).map((lIdx) => {
+                  const remBefore = b.laneRemaining?.[lIdx] ?? 0;
+                  const remAfter =
+                    b.laneRemainingAfter?.[lIdx] ?? remBefore;
+                  const isCleared = remAfter === 0;
+                  const isFocusedLane = focusLane === lIdx;
+                  return (
+                    <button
+                      key={lIdx}
+                      type="button"
+                      data-testid={`liner-summary-lane-${lIdx}`}
+                      onClick={() => selectLaneTab(lIdx)}
+                      className={`w-full text-left px-2 py-0.5 rounded font-sans text-[11px] sm:text-xs tabular-nums leading-snug whitespace-normal break-words transition-colors ${
+                        isFocusedLane
+                          ? 'bg-amber-400/20 border border-amber-300/75 text-amber-100 font-extrabold'
+                          : isCleared
+                            ? 'bg-slate-900/60 border border-emerald-500/35 text-amber-200 font-bold'
+                            : 'bg-slate-900/50 border border-slate-700/60 text-slate-100 font-semibold'
+                      }`}>
+                      {formatLinerSummaryLaneRow(
+                        lang,
+                        lIdx,
+                        remBefore,
+                        remAfter,
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Ordered 1-Row-Per-Boat Allocation List (exact front-to-back order, including 0-light & fog_absorbed) */}
+          <div
+            data-testid="lane-allocation-order"
+            aria-label={formatLaneAllocationOrderLine(
+              lang,
+              focusLane,
+              laneOut,
+              laneSteps,
+            )}
+            className="w-full flex flex-col gap-1 font-sans">
+            {laneSteps.length === 0 ? (
+              <div className="rounded-lg bg-slate-900/80 border border-slate-700/75 px-2.5 py-1.5 text-[11.5px] sm:text-xs text-slate-200 font-bold whitespace-normal break-words">
+                {lang === 'ja'
+                  ? `${txt.noBoatsInLane}（${txt.laneSurplusLabel} → ★+${laneOut}）`
+                  : `${txt.noBoatsInLane} (${txt.laneSurplusLabel} → ★+${laneOut})`}
+              </div>
+            ) : (
+              <>
+                {laneSteps.map((step, idx) => {
+                  const isSelected = Boolean(b && step.uid === b.uid);
+                  const rowText = formatLaneAllocationStepRow(lang, step);
+                  const statusClass = isSelected
+                    ? 'bg-cyan-950/90 border-cyan-300 text-white font-extrabold ring-1 ring-cyan-300/80 shadow-[0_0_10px_rgba(34,211,238,0.32)]'
+                    : step.status === 'rescued'
+                      ? 'bg-amber-950/75 border-amber-400/75 text-amber-100 font-bold'
+                      : step.status === 'lane_cleared' ||
+                          step.status === 'already_clear'
+                        ? 'bg-amber-950/45 border-amber-400/45 text-amber-100 font-bold'
+                        : step.status === 'fog_absorbed'
+                          ? 'bg-cyan-950/55 border-cyan-500/55 text-cyan-100 font-bold'
+                          : step.status === 'no_light'
+                            ? 'bg-slate-900/85 border-slate-700/80 text-slate-300 font-semibold'
+                            : 'bg-slate-800/85 border-amber-500/35 text-amber-50 font-bold';
+                  return (
+                    <button
+                      key={`${step.uid}_${idx}`}
+                      type="button"
+                      data-testid={`lane-alloc-step-${idx}`}
+                      data-boat-uid={step.uid}
+                      data-alloc-status={step.status}
+                      data-selected={isSelected ? 'true' : 'false'}
+                      onClick={() => selectBoatFromList(step.uid, focusLane)}
+                      className={`w-full text-left px-2 py-1.5 rounded-lg border text-[11.5px] sm:text-xs leading-snug tabular-nums whitespace-normal break-words transition-colors ${statusClass}`}>
+                      {rowText}
+                    </button>
+                  );
+                })}
+                {laneSurplus > 0 && (
+                  <div
+                    data-testid="lane-alloc-surplus"
+                    className="px-2 py-1 rounded-lg bg-amber-950/50 border border-amber-400/40 text-amber-200 text-[11px] font-bold tabular-nums whitespace-normal break-words">
+                    {`${txt.laneSurplusLabel} → ★+${laneSurplus}`}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   // Compute live board guidance & suggested nudge (fits strictly inside fixed-height guidance slot)
   const renderGuidanceContent = () => {
     const textScale = isShortLandscape
       ? 'text-[10px] leading-[13px]'
       : 'text-[11px] sm:text-xs leading-[16px]';
+    const canOpenLaneDetails =
+      gameState.status === 'PLAYING' &&
+      turnPhaseUI !== 'WORKSHOP' &&
+      turnPhaseUI !== 'SPINNING';
+    const isLanePanelOpen =
+      inspectedBoatInfoUI !== null || inspectedLaneUI !== null;
 
-    if (inspectedBoatInfoUI) {
+    if (isLanePanelOpen) {
       const b = inspectedBoatInfoUI;
-      const linerTurns =
-        b.kind === 'liner' ? getOceanLinerTurnsLeft(b.grace) : null;
       const focusLane: LaneIndex =
-        inspectedLaneUI ?? (b.kind === 'liner' ? 1 : b.lane);
-      const laneSteps = allocationUI.laneOrder[focusLane] ?? [];
-      const showAllocationOrder = laneSteps.length >= 2;
-      const orderLine = showAllocationOrder
-        ? formatLaneAllocationOrderLine(
-            lang,
-            focusLane,
-            solutionUI.laneOutputs[focusLane] ?? 0,
-            laneSteps,
-          )
-        : null;
+        inspectedLaneUI ?? (b ? (b.kind === 'liner' ? 1 : b.lane) : 0);
+      const laneOut = solutionUI.laneOutputs[focusLane] ?? 0;
+      const summaryLabel =
+        lang === 'ja'
+          ? `${formatLanePanelHeader(lang, focusLane, laneOut)}（▲▼で即時更新）`
+          : `${formatLanePanelHeader(lang, focusLane, laneOut)} (nudges update live)`;
       return (
         <div className="flex items-center justify-between gap-1.5 w-full h-full min-w-0 overflow-hidden">
           <div
-            className={`flex flex-col justify-center gap-[1px] min-w-0 flex-1 max-h-full overflow-y-auto touch-auto font-bold ${textScale}`}>
-            {orderLine && (
-              <div
-                data-testid="lane-allocation-order"
-                className="text-amber-200 font-sans font-extrabold truncate">
-                {orderLine}
-              </div>
-            )}
-            <div className="flex items-center gap-1 min-w-0">
+            className={`flex items-center gap-1.5 min-w-0 flex-1 font-bold ${textScale}`}>
+            {b && (
               <span
                 className={`px-1 py-[1px] rounded text-[9.5px] font-black leading-none shrink-0 ${
                   b.canSave
-                    ? 'bg-amber-500 text-slate-950'
+                    ? 'bg-amber-400 text-slate-950'
                     : b.grace <= 1
                       ? 'bg-rose-600 text-white'
-                      : 'bg-sky-700 text-white'
+                      : 'bg-cyan-600 text-white'
                 }`}>
                 {getBoatName(b.id, lang, b.fallbackName)}
               </span>
-              {linerTurns !== null && (
-                <span
-                  data-testid="liner-turns-badge"
-                  className={`px-1 py-[1px] rounded text-[9.5px] font-black leading-none shrink-0 border ${
-                    linerTurns <= 2
-                      ? 'bg-rose-950 border-rose-400 text-rose-200'
-                      : 'bg-amber-950 border-amber-400 text-amber-100'
-                  }`}>
-                  {formatOceanLinerTurnsLeft(lang, linerTurns, linerTurns <= 2)}
-                </span>
-              )}
-              <span
-                className={`text-slate-100 min-w-0 ${
-                  orderLine ? 'truncate' : 'line-clamp-2'
-                }`}>
-                {formatBoatInspectionLine(lang, {
-                  ...b,
-                  nightNumber: gameState.level,
-                  gameMode: gameModeUI,
-                  isAdjusting: turnPhaseUI === 'ADJUSTING',
-                })}
-              </span>
-            </div>
+            )}
+            <span className="text-amber-200 min-w-0 leading-tight line-clamp-2 whitespace-normal">
+              {summaryLabel}
+            </span>
           </div>
           <button
             type="button"
+            data-testid="open-lane-details-btn"
             onClick={clearInspection}
-            className="shrink-0 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] text-slate-200 font-bold">
-            {txt.back}
-          </button>
-        </div>
-      );
-    }
-
-    if (inspectedLaneUI !== null) {
-      const laneSteps = allocationUI.laneOrder[inspectedLaneUI] ?? [];
-      const orderLine = formatLaneAllocationOrderLine(
-        lang,
-        inspectedLaneUI,
-        solutionUI.laneOutputs[inspectedLaneUI] ?? 0,
-        laneSteps,
-      );
-      return (
-        <div className="flex items-center justify-between gap-1.5 w-full h-full min-w-0 overflow-hidden">
-          <div
-            data-testid="lane-allocation-order"
-            className={`min-w-0 flex-1 font-sans font-extrabold text-amber-200 line-clamp-2 ${textScale}`}>
-            {orderLine}
-          </div>
-          <button
-            type="button"
-            onClick={clearInspection}
-            className="shrink-0 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] text-slate-200 font-bold">
-            {txt.back}
+            className="shrink-0 px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-500 text-[10px] text-slate-100 font-bold whitespace-nowrap">
+            {txt.close}
           </button>
         </div>
       );
@@ -11838,12 +12827,23 @@ export default function App() {
           <button
             type="button"
             onClick={clearInspection}
-            className="shrink-0 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] text-slate-200 font-bold">
+            className="shrink-0 px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] text-slate-200 font-bold whitespace-nowrap">
             {txt.back}
           </button>
         </div>
       );
     }
+
+    const renderLaneDetailsTrigger = () =>
+      canOpenLaneDetails ? (
+        <button
+          type="button"
+          data-testid="open-lane-details-btn"
+          onClick={openLaneDetailsFromGuide}
+          className="shrink-0 px-2 py-1 rounded-lg bg-[#162945] hover:bg-[#1e385e] active:scale-[0.97] border border-amber-400/60 text-amber-100 font-sans text-[10px] sm:text-[11px] font-extrabold leading-none whitespace-nowrap shadow-sm transition-colors">
+          {txt.laneDetailsBtn}
+        </button>
+      ) : null;
 
     if (nightNoticeUI && turnPhaseUI !== 'SPINNING') {
       const titleText = nightNoticeUI.getText(lang);
@@ -11855,26 +12855,29 @@ export default function App() {
             ? 'text-cyan-200'
             : 'text-amber-200';
       return (
-        <div
-          data-testid="night-guide-notice"
-          className={`flex flex-col justify-center gap-[1px] w-full min-w-0 overflow-hidden ${textScale}`}>
-          <div className="flex items-center gap-1.5 min-w-0">
-            {fourthReelNoticeUI && (
-              <span
-                data-testid="fourth-reel-notice"
-                className="px-1.5 py-[1px] rounded bg-amber-400 text-slate-950 font-sans text-[9px] leading-none font-black whitespace-nowrap shrink-0">
-                {lang === 'ja' ? '第4リール追加' : '4th Reel Added'}
+        <div className="flex items-center justify-between gap-1.5 w-full h-full min-w-0 overflow-hidden">
+          <div
+            data-testid="night-guide-notice"
+            className={`flex flex-col justify-center gap-[1px] flex-1 min-w-0 overflow-hidden ${textScale}`}>
+            <div className="flex items-center gap-1.5 min-w-0">
+              {fourthReelNoticeUI && (
+                <span
+                  data-testid="fourth-reel-notice"
+                  className="px-1.5 py-[1px] rounded bg-amber-400 text-slate-950 font-sans text-[9px] leading-none font-black whitespace-nowrap shrink-0">
+                  {lang === 'ja' ? '第4リール追加' : '4th Reel Added'}
+                </span>
+              )}
+              <span className={`font-extrabold leading-tight truncate ${titleColor}`}>
+                {titleText}
               </span>
+            </div>
+            {subText && (
+              <p className="text-slate-200/95 font-medium truncate">
+                {subText}
+              </p>
             )}
-            <span className={`font-extrabold truncate ${titleColor}`}>
-              {titleText}
-            </span>
           </div>
-          {subText && (
-            <p className="text-slate-200/95 font-medium truncate">
-              {subText}
-            </p>
-          )}
+          {renderLaneDetailsTrigger()}
         </div>
       );
     }
@@ -11886,8 +12889,8 @@ export default function App() {
       const s = simRef.current;
       const drifting = s.activeBoats.filter((b) => b.status === 'DRIFTING');
       const curAlloc = allocateLightToBoats(drifting, solutionUI.laneOutputs);
-      const curCount = curAlloc.totalRescued;
-      const curBoatsCount = curAlloc.totalBoatsRescued;
+      const curGroups = curAlloc.rescuedGroups;
+      const curBoatsCount = curAlloc.actualRescuedBoats;
       let bestNudge: {
         col: number;
         dir: 'up' | 'down';
@@ -11896,50 +12899,56 @@ export default function App() {
         rescuesCount: number;
       } | null = null;
 
-      // Evaluate valid 1-slot nudges within +/-3 and available springs
-      for (let col = 0; col < reelsUI.length; col++) {
-        for (const dirNum of [1, -1] as const) {
-          if (!canNudgeCol(nudgeOffsetsUI, col, dirNum, springsUI)) continue;
-          const nextOffset = (nudgeOffsetsUI[col] ?? 0) + dirNum;
+      if (curBoatsCount === 0) {
+        // Evaluate valid 1-slot nudges within +/-3 and available springs
+        for (let col = 0; col < reelsUI.length; col++) {
+          for (const dirNum of [1, -1] as const) {
+            if (!canNudgeCol(nudgeOffsetsUI, col, dirNum, springsUI)) continue;
+            const nextOffset = (nudgeOffsetsUI[col] ?? 0) + dirNum;
 
-          const testPos = [...positionsUI];
-          testPos[col] = wrapSlot(
-            s.stoppedIndices[col] + nextOffset,
-            reelsUI[col].length,
-          );
-          const testSol = solveOptics(reelsUI, testPos, wickLevelUI);
-          const testAlloc = allocateLightToBoats(drifting, testSol.laneOutputs);
-          const testRescues = testAlloc.totalBoatsRescued;
-          if (
-            testRescues > curBoatsCount &&
-            (!bestNudge || testRescues > bestNudge.rescuesCount)
-          ) {
-            let focusLane = 1;
-            for (const b of drifting) {
-              const beforeCount =
-                curAlloc.byBoat[b.uid]?.convoyRescuedCount ??
-                (curAlloc.byBoat[b.uid]?.willRescue ? 1 : 0);
-              const afterCount =
-                testAlloc.byBoat[b.uid]?.convoyRescuedCount ??
-                (testAlloc.byBoat[b.uid]?.willRescue ? 1 : 0);
-              if (afterCount > beforeCount) {
-                focusLane = b.lane;
-                break;
+            const testPos = [...positionsUI];
+            testPos[col] = wrapSlot(
+              s.stoppedIndices[col] + nextOffset,
+              reelsUI[col].length,
+            );
+            const testSol = solveOptics(reelsUI, testPos, wickLevelUI);
+            const testAlloc = allocateLightToBoats(
+              drifting,
+              testSol.laneOutputs,
+            );
+            const testRescues = testAlloc.actualRescuedBoats;
+            if (
+              testRescues > curBoatsCount &&
+              (!bestNudge || testRescues > bestNudge.rescuesCount)
+            ) {
+              let focusLane = 1;
+              for (const b of drifting) {
+                const beforeCount =
+                  curAlloc.byBoat[b.uid]?.convoyRescuedCount ??
+                  (curAlloc.byBoat[b.uid]?.willRescue ? 1 : 0);
+                const afterCount =
+                  testAlloc.byBoat[b.uid]?.convoyRescuedCount ??
+                  (testAlloc.byBoat[b.uid]?.willRescue ? 1 : 0);
+                if (afterCount > beforeCount) {
+                  focusLane = b.lane;
+                  break;
+                }
               }
+              bestNudge = {
+                col: col + 1,
+                dir: dirNum > 0 ? 'up' : 'down',
+                lane: focusLane,
+                light: testSol.laneOutputs[focusLane],
+                rescuesCount: testRescues,
+              };
             }
-            bestNudge = {
-              col: col + 1,
-              dir: dirNum > 0 ? 'up' : 'down',
-              lane: focusLane,
-              light: testSol.laneOutputs[focusLane],
-              rescuesCount: testRescues,
-            };
           }
         }
       }
 
       msg = formatDynamicAdjustHint(lang, {
-        rescuableCount: curCount,
+        actualRescuedBoats: curBoatsCount,
+        rescuedGroups: curGroups,
         suggestedNudge: bestNudge,
       });
     } else if (turnPhaseUI === 'SPINNING') {
@@ -11949,10 +12958,17 @@ export default function App() {
     }
 
     return (
-      <p
-        className={`w-full min-w-0 text-amber-100/90 font-bold line-clamp-2 ${textScale}`}>
-        {msg}
-      </p>
+      <div className="flex items-center justify-between gap-1.5 w-full h-full min-w-0 overflow-hidden">
+        <p
+          data-testid="night-guide-message"
+          onClick={canOpenLaneDetails ? openLaneDetailsFromGuide : undefined}
+          className={`flex-1 min-w-0 text-amber-100/90 font-bold line-clamp-2 ${textScale} ${
+            canOpenLaneDetails ? 'cursor-pointer' : ''
+          }`}>
+          {msg}
+        </p>
+        {renderLaneDetailsTrigger()}
+      </div>
     );
   };
 
@@ -11971,8 +12987,16 @@ export default function App() {
       ? 'hidden min-[430px]:inline-flex'
       : 'hidden min-[370px]:inline-flex';
 
+    const stage1Fade =
+      !isIlluminating || shineProgressUI < 0
+        ? 0
+        : shineProgressUI <= 0.46
+          ? 1
+          : Math.max(0, 1 - (shineProgressUI - 0.46) / 0.28);
+
     return (
       <div
+        ref={reelPanelRef}
         className={`w-full h-full min-h-0 overflow-hidden bg-[#0b1526]/95 shadow-[inset_0_0_20px_rgba(200,155,79,0.16)] flex flex-col justify-between ${
           isPortrait ? 'rounded-2xl border-2 border-[#c89b4f]' : ''
         } ${
@@ -12061,10 +13085,11 @@ export default function App() {
 
         {/* Center 3 Optical Rows: Pilot Flame | R1..R(3|4) | Output Windows */}
         <div
-          className={`relative flex-1 min-h-0 grid ${gridColsClass} grid-rows-3 items-center`}>
+          ref={reelGridRef}
+          className={`relative flex-1 min-h-0 overflow-hidden grid ${gridColsClass} grid-rows-3 items-center`}>
           {/* Thin Golden Row Frames linking matched horizontal rows across all reel columns */}
           {!isSpinning &&
-            solutionUI.matchedRows.map((mRow) => (
+            activeShineOptics.matchedRows.map((mRow) => (
               <div
                 key={`match-frame-${mRow}`}
                 data-matched-row={mRow}
@@ -12077,89 +13102,310 @@ export default function App() {
                 className="absolute pointer-events-none z-[2] p-[1px] sm:p-[2px]">
                 <div
                   className={`w-full h-full rounded-xl border-[1.5px] sm:border-2 transition-all ${
-                    isIlluminating
+                    isIlluminating && stage1Fade > 0.15
                       ? 'border-yellow-200 shadow-[0_0_16px_rgba(254,240,138,0.9),inset_0_0_10px_rgba(254,240,138,0.35)]'
                       : 'border-amber-300 shadow-[0_0_10px_rgba(253,224,71,0.65),inset_0_0_6px_rgba(253,224,71,0.18)]'
                   }`}
                 />
               </div>
             ))}
-          {/* SVG Optical Path Overlay */}
+          {/* Idle / Preview Dashed Optical Path Layer (behind cells) */}
           {!isSpinning && (
             <svg
               viewBox="0 0 100 100"
               preserveAspectRatio="none"
               className="absolute inset-0 w-full h-full pointer-events-none z-0">
-              {solutionUI.segments.map((seg, idx) => {
+              {activeShineOptics.segments.map((seg, idx) => {
                 const x1 = getMachineColX(seg.fromCol, numCols);
                 const y1 = MACHINE_ROW_Y[seg.fromRow];
                 const x2 = getMachineColX(seg.toCol, numCols);
                 const y2 = MACHINE_ROW_Y[seg.toRow];
-
-                const stageStep = 1 / (numCols + 1);
-                const stageStart = (seg.fromCol + 1) * stageStep;
-                const stageEnd = stageStart + stageStep * 1.15;
-                let activeFrac = 0;
-                if (isIlluminating && shineElapsedMsUI >= 0) {
-                  const reelScanFrac = Math.max(
-                    0,
-                    Math.min(1, shineElapsedMsUI / 180),
-                  );
-                  activeFrac = Math.max(
-                    0,
-                    Math.min(
-                      1,
-                      (reelScanFrac - stageStart) / (stageEnd - stageStart),
-                    ),
-                  );
-                }
-
                 const strokeColor = seg.isBranch
-                  ? 'rgba(103, 232, 249, 0.72)'
+                  ? 'rgba(103, 232, 249, 0.65)'
                   : seg.power >= 6
-                    ? 'rgba(253, 224, 71, 0.72)'
-                    : 'rgba(251, 191, 36, 0.48)';
+                    ? 'rgba(253, 224, 71, 0.65)'
+                    : 'rgba(251, 191, 36, 0.42)';
 
                 return (
-                  <g key={idx}>
-                    <line
-                      x1={x1}
-                      y1={y1}
-                      x2={x2}
-                      y2={y2}
-                      stroke={strokeColor}
-                      strokeWidth={Math.min(4.2, 1.3 + seg.power * 0.25)}
-                      strokeDasharray={seg.isBranch ? '2.2 1.8' : '3 2'}
-                      strokeLinecap="round"
-                    />
-                    {isIlluminating && activeFrac > 0 && (
-                      <line
-                        x1={x1}
-                        y1={y1}
-                        x2={x1 + (x2 - x1) * activeFrac}
-                        y2={y1 + (y2 - y1) * activeFrac}
-                        stroke={seg.isBranch ? '#a5f3fc' : '#fef08a'}
-                        strokeWidth={Math.min(5.6, 2.2 + seg.power * 0.3)}
-                        strokeLinecap="round"
-                        opacity={0.95}
-                      />
-                    )}
-                  </g>
+                  <line
+                    key={idx}
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
+                    stroke={strokeColor}
+                    strokeWidth={Math.min(3.6, 1.2 + clampLogBeamScale(seg.power) * 2.2)}
+                    strokeDasharray={seg.isBranch ? '2.2 1.8' : '3 2'}
+                    strokeLinecap="round"
+                  />
                 );
               })}
             </svg>
           )}
+          {/* Stage 1 Active Shine Optical Beam Overlay (strictly clipped to reel grid, pointer-events-none, zero layout shift) */}
+          {!isSpinning && isIlluminating && stage1Fade > 0.01 && (() => {
+            const gw = Math.max(120, reelGridSize.w);
+            const gh = Math.max(80, reelGridSize.h);
+            const toPxX = (col: number) =>
+              (getMachineColX(col, numCols) / 100) * gw;
+            const toPxY = (row: number) => (MACHINE_ROW_Y[row] / 100) * gh;
+            const p = shineProgressUI;
+
+            return (
+              <svg
+                viewBox={`0 0 ${gw} ${gh}`}
+                width={gw}
+                height={gh}
+                data-testid="reel-shine-beam-overlay"
+                className="absolute inset-0 w-full h-full pointer-events-none z-[4] overflow-hidden">
+                <g opacity={stage1Fade}>
+                  {/* Committed optical transition edges (wick -> col 0, Collector vertical gather, Mirror bends, Prism branches, Glass straight rays) */}
+                  {activeShineOptics.transitions.map((edge, eIdx) => {
+                    if (edge.amount <= 0) return null;
+                    const x1 = toPxX(edge.fromCol);
+                    const y1 = toPxY(edge.fromRow);
+                    const x2 = toPxX(edge.toCol);
+                    const y2 = toPxY(edge.toRow);
+
+                    let tStart = 0;
+                    let tEnd = 0.1;
+                    if (edge.kind === 'wick') {
+                      tStart = 0;
+                      tEnd = getReelColCenterProgress(0, numCols);
+                    } else if (edge.kind === 'gather') {
+                      const colT = getReelColCenterProgress(
+                        edge.fromCol,
+                        numCols,
+                      );
+                      tStart = Math.max(0, colT - 0.042);
+                      tEnd = colT + 0.014;
+                    } else {
+                      tStart = getReelColCenterProgress(edge.fromCol, numCols);
+                      tEnd =
+                        edge.toCol < numCols
+                          ? getReelColCenterProgress(edge.toCol, numCols)
+                          : SHINE_STAGE1_END - 0.015;
+                    }
+
+                    const edgeT = Math.max(
+                      0,
+                      Math.min(
+                        1,
+                        (p - tStart) / Math.max(0.01, tEnd - tStart),
+                      ),
+                    );
+                    if (edgeT <= 0.005) return null;
+
+                    const isGlassPass =
+                      edge.kind === 'wick' || edge.partType === 'glass';
+                    const isPrism = edge.partType === 'prism';
+                    const isBend = Boolean(edge.isBend);
+                    const isGather = edge.kind === 'gather';
+                    const logW = clampLogBeamScale(edge.amount);
+
+                    let d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+                    let sparkX = x1 + (x2 - x1) * edgeT;
+                    let sparkY = y1 + (y2 - y1) * edgeT;
+                    if (isGather) {
+                      const bowX = x1 - Math.min(18, gw * 0.045);
+                      const midY = (y1 + y2) * 0.5;
+                      d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${bowX.toFixed(1)} ${midY.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+                    } else if (isBend || (isPrism && edge.fromRow !== edge.toRow)) {
+                      const ctrlX = x1 + (x2 - x1) * 0.34;
+                      d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${ctrlX.toFixed(1)} ${y1.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+                      const invT = 1 - edgeT;
+                      sparkX =
+                        invT * invT * x1 +
+                        2 * invT * edgeT * ctrlX +
+                        edgeT * edgeT * x2;
+                      sparkY =
+                        invT * invT * y1 +
+                        2 * invT * edgeT * y1 +
+                        edgeT * edgeT * y2;
+                    }
+
+                    const coreW = isGlassPass
+                      ? 1.5 + logW * 1.1
+                      : isGather
+                        ? 1.8 + logW * 1.4
+                        : 2.0 + logW * 2.1;
+                    const bloomW = isGlassPass
+                      ? 3.8 + logW * 2.4
+                      : 5.2 + logW * 5.2;
+                    const bloomStroke = isPrism
+                      ? '#67e8f9'
+                      : isGlassPass
+                        ? '#fef3c7'
+                        : '#fde047';
+                    const coreStroke = isPrism
+                      ? '#ecfeff'
+                      : isGlassPass
+                        ? '#fffbeb'
+                        : '#ffffff';
+
+                    return (
+                      <g
+                        key={`tr-${eIdx}`}
+                        data-edge-kind={edge.kind}
+                        data-edge-part={edge.partType ?? 'wick'}>
+                        {/* Soft luminous bloom */}
+                        <path
+                          d={d}
+                          pathLength={1}
+                          fill="none"
+                          stroke={bloomStroke}
+                          strokeWidth={bloomW}
+                          strokeLinecap="round"
+                          strokeDasharray={`${edgeT} 2`}
+                          strokeDashoffset={0}
+                          opacity={isGlassPass ? 0.34 : 0.52}
+                        />
+                        {/* Crisp ivory/white-gold core */}
+                        <path
+                          d={d}
+                          pathLength={1}
+                          fill="none"
+                          stroke={coreStroke}
+                          strokeWidth={coreW}
+                          strokeLinecap="round"
+                          strokeDasharray={`${edgeT} 2`}
+                          strokeDashoffset={0}
+                          opacity={isGlassPass ? 0.82 : 0.96}
+                        />
+                        {/* Advancing wavefront spark while segment is actively traversing */}
+                        {edgeT > 0.05 && edgeT < 0.96 && !isGather && (
+                          <circle
+                            cx={sparkX}
+                            cy={sparkY}
+                            r={isGlassPass ? 2.8 : 3.8 + logW * 1.8}
+                            fill="#ffffff"
+                            opacity={0.92}
+                          />
+                        )}
+                      </g>
+                    );
+                  })}
+
+                  {/* Cell-level optical accents: Mirror bounce glint, Prism split star, Collector focus core, and Seagull stop puff */}
+                  {activeShineOptics.cellTrace.map((colCells, col) =>
+                    colCells.map((cell) => {
+                      const cx = toPxX(col);
+                      const cy = toPxY(cell.row);
+                      const tHit = getReelColCenterProgress(col, numCols);
+                      if (p < tHit - 0.02) return null;
+
+                      // Seagull block: incoming beam visibly terminates right at the seagull slot with a crisp stop puff
+                      if (cell.blockedBySeagull && cell.incomingLight > 0) {
+                        const puffT = Math.max(
+                          0,
+                          Math.min(1, (p - tHit) / 0.16),
+                        );
+                        if (puffT <= 0 || puffT >= 1) return null;
+                        const env =
+                          puffT < 0.25
+                            ? puffT / 0.25
+                            : Math.max(0, 1 - (puffT - 0.25) / 0.75);
+                        const puffR = 5 + puffT * 14;
+                        return (
+                          <g
+                            key={`gull-stop-${col}-${cell.row}`}
+                            data-testid={`seagull-stop-puff-${col}-${cell.row}`}>
+                            <circle
+                              cx={cx}
+                              cy={cy}
+                              r={puffR}
+                              fill="rgba(224, 242, 254, 0.28)"
+                              stroke="#e0f2fe"
+                              strokeWidth={2.0 * env}
+                              strokeDasharray="3 3"
+                              opacity={env}
+                            />
+                            <circle
+                              cx={cx}
+                              cy={cy}
+                              r={Math.max(2, 5.5 * env)}
+                              fill="#ffffff"
+                              opacity={env * 0.85}
+                            />
+                          </g>
+                        );
+                      }
+
+                      if (cell.outgoingLight <= 0) return null;
+
+                      const nodeFlash = computeCellBoostFlash(
+                        p,
+                        col,
+                        numCols,
+                        true,
+                      );
+                      if (nodeFlash <= 0.04) return null;
+
+                      if (
+                        cell.partType === 'mirrorUp' ||
+                        cell.partType === 'mirrorDown'
+                      ) {
+                        return (
+                          <circle
+                            key={`mirror-glint-${col}-${cell.row}`}
+                            cx={cx}
+                            cy={cy}
+                            r={4 + nodeFlash * 5.5}
+                            fill="#fffbeb"
+                            stroke="#fde047"
+                            strokeWidth={1.6}
+                            opacity={nodeFlash * 0.9}
+                          />
+                        );
+                      }
+
+                      if (cell.partType === 'prism') {
+                        return (
+                          <circle
+                            key={`prism-burst-${col}-${cell.row}`}
+                            cx={cx}
+                            cy={cy}
+                            r={5 + nodeFlash * 7}
+                            fill="#ecfeff"
+                            stroke="#67e8f9"
+                            strokeWidth={2}
+                            opacity={nodeFlash * 0.9}
+                          />
+                        );
+                      }
+
+                      if (cell.partType === 'collector') {
+                        return (
+                          <circle
+                            key={`collector-focus-${col}-${cell.row}`}
+                            cx={cx}
+                            cy={cy}
+                            r={5 + nodeFlash * 8}
+                            fill="#fef08a"
+                            stroke="#ffffff"
+                            strokeWidth={2}
+                            opacity={nodeFlash * 0.85}
+                          />
+                        );
+                      }
+
+                      return null;
+                    }),
+                  )}
+                </g>
+              </svg>
+            );
+          })()}
 
           {[0, 1, 2].map((row) => {
             const laneIdx = row as 0 | 1 | 2;
-            const outPower = solutionUI.laneOutputs[laneIdx];
+            const outPower = activeShineOptics.laneOutputs[laneIdx];
             const outShineIntensity = shinePhases.outputGlow[laneIdx];
-            const conduitShineIntensity = shinePhases.conduitGlow[laneIdx];
             const outputGlowing = outShineIntensity > 0.12;
 
             return (
               <React.Fragment key={row}>
-                <div className="relative z-[1] min-h-0 min-w-0 flex items-center justify-center h-full">
+                <div className="relative z-[5] min-h-0 min-w-0 flex items-center justify-center h-full">
                   <PilotFlameSvg
                     isGlowing={pilotGlowActive}
                     wickLevel={wickLevelUI}
@@ -12178,16 +13424,18 @@ export default function App() {
                   const part = OPTICAL_PARTS[partId];
                   const pName = formatPartDisplayName(lang, partId, emberVal);
                   const isGlass = partId === 'glass';
-                  const isTraversed =
-                    !isSpinning &&
-                    ((solutionUI.cellIn[row]?.[col] ?? 0) > 0 ||
-                      (solutionUI.cellOut[row]?.[col] ?? 0) > 0);
-                  const cellGlowing =
-                    isIlluminating &&
-                    shineElapsedMsUI >= 0 &&
-                    shineElapsedMsUI <= 280 &&
-                    isTraversed &&
-                    shineElapsedMsUI >= (col * 150) / Math.max(1, numCols);
+                  const cellTraceEntry =
+                    activeShineOptics.cellTrace?.[col]?.[row];
+                  const cellBoostFlash =
+                    !isSpinning && isIlluminating && shineProgressUI >= 0
+                      ? computeCellBoostFlash(
+                          shineProgressUI,
+                          col,
+                          numCols,
+                          Boolean(cellTraceEntry?.amplified),
+                        )
+                      : 0;
+                  const cellGlowing = cellBoostFlash > 0.08;
                   const isInspected =
                     inspectedMainCellUI?.col === col &&
                     inspectedMainCellUI?.row === row;
@@ -12258,6 +13506,7 @@ export default function App() {
                           <OpticalPartIcon
                             partId={partId}
                             emberValue={emberVal}
+                            boostFlash={cellBoostFlash}
                             lang={lang}
                             className={`w-full h-full max-h-[60px] lg:max-h-[88px] ${
                               hasSeagull ? 'opacity-35' : ''
@@ -12297,34 +13546,14 @@ export default function App() {
                   ref={(el) => {
                     reelRowRefs.current[row] = el;
                   }}
-                  className="relative z-[1] min-h-0 min-w-0 flex items-center justify-center h-full px-[1px]">
-                  {!isPortrait && (
-                    <div
-                      aria-hidden="true"
-                      style={{height: `${seaLayout.conduitH}px`}}
-                      className={`pointer-events-none absolute left-1/2 -right-5 top-1/2 -translate-y-1/2 z-0 border-y bg-gradient-to-b from-[#fde68a] via-[#b48334] to-[#78350f] flex items-center ${
-                        conduitShineIntensity > 0.15 ||
-                        outputGlowing ||
-                        activeLanePulseUI[laneIdx]
-                          ? 'border-yellow-200 shadow-[0_0_12px_rgba(254,240,138,0.85)]'
-                          : laneRescuableUI[laneIdx]
-                            ? 'border-amber-300 shadow-[0_0_6px_rgba(251,191,36,0.45)]'
-                            : 'border-[#271406]'
-                      }`}>
-                      <div
-                        className={`w-full h-[3px] transition-colors ${
-                          conduitShineIntensity > 0.15 ||
-                          outputGlowing ||
-                          activeLanePulseUI[laneIdx]
-                            ? 'bg-yellow-50 shadow-[0_0_9px_#fef08a]'
-                            : !isSpinning && outPower > 0
-                              ? 'bg-amber-300/90'
-                              : 'bg-slate-900/75'
-                        }`}
-                      />
-                    </div>
-                  )}
-                  <div className="relative z-[1] w-full flex items-center justify-center">
+                  className="relative z-[5] min-h-0 min-w-0 flex items-center justify-center h-full px-[1px]">
+                  <div
+                    ref={(el) => {
+                      outputWindowWrapRefs.current[row] = el;
+                    }}
+                    className={`relative z-[1] w-full ${
+                      isFourCols ? 'max-w-[52px]' : 'max-w-[54px]'
+                    } flex items-center justify-center`}>
                     <OutputWindowSvg
                       laneIndex={laneIdx}
                       power={outPower}
@@ -12700,7 +13929,7 @@ export default function App() {
             isShortLandscape ? 'py-1 min-h-[42px]' : 'py-1 min-h-[48px]'
           }`}>
           {/* Left: Workshop Title (Mincho/serif) + Compact Next Night / Retry Subtitle */}
-          <div className="flex flex-col justify-center min-w-0">
+          <div className="flex-1 flex flex-col justify-center min-w-0">
             <div className="flex flex-wrap items-center gap-1.5 min-w-0">
               <Flame className="text-amber-400 w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
               <h2
@@ -12898,7 +14127,21 @@ export default function App() {
 
       {/* Main Night Layout: Portrait (Vertical) vs Landscape & PC (Left Sea / Right Machine) */}
       {assetsReady && (
-        <div className="flex-1 w-full min-h-0 relative flex flex-col bg-[#08101c]">
+        <div
+          ref={nightBoardRef}
+          className="flex-1 w-full min-h-0 relative flex flex-col bg-[#08101c]">
+          {/* Stage 2 Perimeter Brass Conduits linking Output Windows Ⅰ/Ⅱ/Ⅲ to Lighthouse Lenses Ⅰ/Ⅱ/Ⅲ (zero overlap, portrait & landscape, 3 & 4 reels) */}
+          {turnPhaseUI !== 'WORKSHOP' && (
+            <PerimeterConduitsSvg
+              width={conduitGeom.w}
+              height={conduitGeom.h}
+              paths={conduitGeom.paths}
+              laneOutputs={activeShineOptics.laneOutputs}
+              shineProgress={shineProgressUI}
+              isIlluminating={isIlluminating}
+              activeLanePulses={activeLanePulseUI}
+            />
+          )}
           {isPortrait ? (
             /* Portrait (390x844): Zero vertical scroll 4-zone vertical stack with fixed-height bottom control zone */
             <div className="flex-1 w-full min-h-0 flex flex-col">
@@ -12917,7 +14160,7 @@ export default function App() {
                   <LighthouseSvg
                     activeNozzles={activeNozzles}
                     laneRescuable={laneRescuableUI}
-                    lanePowers={solutionUI.laneOutputs}
+                    lanePowers={activeShineOptics.laneOutputs}
                     isSpinning={turnPhaseUI === 'SPINNING'}
                     canvasW={seaSize.w}
                     canvasH={seaSize.h}
@@ -12936,6 +14179,7 @@ export default function App() {
                   className="absolute top-1.5 z-[6] pointer-events-none px-2 py-[2px] rounded-full bg-[#0b182c]/90 border border-[#c99b43]/40 text-slate-200/95 font-sans text-[11px] leading-tight font-bold tabular-nums shadow-sm whitespace-nowrap">
                   {formatBoatsLeft(lang, remainingBoatsUI)}
                 </div>
+                {renderSeaInspectionPopover()}
               </div>
 
               {/* Zone 3: Reel Machine Panel */}
@@ -12986,7 +14230,7 @@ export default function App() {
                       <LighthouseSvg
                         activeNozzles={activeNozzles}
                         laneRescuable={laneRescuableUI}
-                        lanePowers={solutionUI.laneOutputs}
+                        lanePowers={activeShineOptics.laneOutputs}
                         isSpinning={turnPhaseUI === 'SPINNING'}
                         canvasW={seaSize.w}
                         canvasH={seaSize.h}
@@ -13005,6 +14249,7 @@ export default function App() {
                       className="absolute top-1 sm:top-2 z-[6] pointer-events-none px-2 sm:px-2.5 py-[2px] rounded-full bg-[#0b182c]/90 border border-[#c99b43]/40 text-slate-200/95 font-sans text-[10.5px] sm:text-xs leading-tight font-bold tabular-nums shadow-sm whitespace-nowrap">
                       {formatBoatsLeft(lang, remainingBoatsUI)}
                     </div>
+                    {renderSeaInspectionPopover()}
                   </div>
                 </div>
               </div>
@@ -13151,6 +14396,23 @@ export default function App() {
                   } else if (
                     pendingEval &&
                     pendingEval.canPlace &&
+                    pendingEval.actionType === 'place'
+                  ) {
+                    toneClass =
+                      'bg-amber-950/95 border-yellow-300 text-yellow-100';
+                    message = formatWorkshopConfirmPlaceShort(
+                      lang,
+                      activeShopItem.partType,
+                      pendingEval.actualPrice,
+                      false,
+                    );
+                    expandablePart = {
+                      partId: activeShopItem.partType,
+                      emberValue: 1,
+                    };
+                  } else if (
+                    pendingEval &&
+                    pendingEval.canPlace &&
                     pendingOldSlot
                   ) {
                     toneClass =
@@ -13221,10 +14483,15 @@ export default function App() {
                 return (
                   <div
                     data-testid={testId}
+                    data-pending-confirm={
+                      pendingShopReplaceUI !== null && activeShopItem !== null
+                        ? 'true'
+                        : undefined
+                    }
                     className={`${
                       isLandscapeCompact
-                        ? 'min-h-[30px] max-h-[34px]'
-                        : 'min-h-[34px] max-h-[40px]'
+                        ? 'min-h-[30px] max-h-[36px]'
+                        : 'min-h-[36px] max-h-[44px]'
                     } shrink-0 rounded-xl border px-2 flex items-center justify-between gap-1.5 overflow-hidden transition-colors ${toneClass}`}>
                     {expandablePart ? (
                       <button
@@ -13264,7 +14531,7 @@ export default function App() {
 
               const renderShopCardsRow = () => (
                 <div className="flex flex-col gap-1 h-full">
-                  <div className="grid grid-cols-4 gap-1.5 sm:gap-2 flex-1 min-h-0">
+                  <div className="grid grid-cols-4 items-stretch gap-1.5 sm:gap-2 flex-1 min-h-0">
                     {workshopShopItemsUI.map((item) => {
                       const pInfo = partTrans[item.partType];
                       const isSelected = selectedShopItemIdUI === item.id;
@@ -13292,7 +14559,7 @@ export default function App() {
                           style={{
                             backgroundColor: isSold ? '#09111d' : '#0f1c30',
                           }}
-                          className={`relative h-full px-1 ${
+                          className={`relative h-full min-h-0 px-1 ${
                             isLandscapeCompact ? 'py-1' : 'py-1.5'
                           } rounded-xl flex flex-col items-center transition-all ${
                             isSold
@@ -13309,15 +14576,15 @@ export default function App() {
                             <span
                               aria-hidden="true"
                               data-testid="shop-selected-check"
-                              className="absolute -top-1.5 -right-1.5 z-10 w-5 h-5 rounded-full bg-amber-300 text-slate-950 border border-white font-sans font-black text-[11px] flex items-center justify-center shadow">
+                              className="absolute top-0.5 right-0.5 z-10 w-[18px] h-[18px] sm:w-5 sm:h-5 rounded-full bg-amber-300 text-slate-950 border border-white font-sans font-black text-[11px] leading-none flex items-center justify-center shadow">
                               ✓
                             </span>
                           )}
                           <span
                             className={`${
                               isLandscapeCompact
-                                ? 'w-8 h-8'
-                                : 'w-10 h-10 sm:w-11 sm:h-11'
+                                ? 'w-7 h-7'
+                                : 'w-9 h-9 sm:w-10 sm:h-10'
                             } shrink-0 flex items-center justify-center`}>
                             <OpticalPartIcon
                               partId={item.partType}
@@ -13326,14 +14593,20 @@ export default function App() {
                             />
                           </span>
                           <span
-                            className={`mt-1 ${
-                              isLandscapeCompact ? 'text-[11px]' : 'text-[12px] sm:text-[13px]'
-                            } font-sans font-bold text-slate-100 leading-none text-center truncate max-w-full`}>
+                            className={`mt-1 px-0.5 ${
+                              isLandscapeCompact
+                                ? 'text-[10.5px] line-clamp-1'
+                                : 'text-[11.5px] sm:text-[12.5px] line-clamp-2'
+                            } font-sans font-bold text-slate-100 leading-[1.15] text-center max-w-full`}>
                             {pInfo.shopLabel}
                           </span>
-                          <div className="mt-auto pt-1 h-[20px] flex items-center justify-center gap-1 w-full">
+                          <div
+                            data-testid={`shop-price-row-${item.partType}`}
+                            className="mt-auto shrink-0 pt-0.5 h-[20px] flex items-center justify-center gap-1 w-full">
                             {isSold ? (
-                              <span className="font-sans text-[11px] sm:text-[12px] font-bold text-slate-400 leading-none whitespace-nowrap">
+                              <span
+                                data-testid={`shop-sold-${item.partType}`}
+                                className="font-sans text-[11px] sm:text-[12px] font-bold text-slate-400 leading-none whitespace-nowrap">
                                 {txt.soldOutShort}
                               </span>
                             ) : (
@@ -13785,6 +15058,11 @@ export default function App() {
                 </div>
               );
 
+              const maxReelLen = Math.max(
+                DEFAULT_SLOTS_PER_REEL,
+                ...reelsUI.map((r) => r.length),
+              );
+
               const renderReelBoard = () => (
                 <div
                   ref={workshopGridRef}
@@ -13864,8 +15142,8 @@ export default function App() {
                     const isColPulseDown =
                       isColPulsing && workshopColumnPulse?.dir === 1;
                     const stepBtnHeightClass = isLandscapeCompact
-                      ? 'h-[40px]'
-                      : 'h-[42px]';
+                      ? 'h-[38px]'
+                      : 'h-[40px] sm:h-[42px]';
 
                     return (
                       <div
@@ -13879,7 +15157,7 @@ export default function App() {
                               : undefined
                         }
                         className="min-w-0 h-full min-h-0 flex flex-col gap-[3px]">
-                        {/* Row 1: Centered Full-Width 14px Column Title */}
+                        {/* Row 1: Centered Full-Width Column Title */}
                         <button
                           type="button"
                           data-testid={`workshop-col-title-${col}`}
@@ -13892,7 +15170,11 @@ export default function App() {
                             gameAudio.playCrispClick();
                             setBreakdownReelColUI(col);
                           }}
-                          className={`h-[22px] shrink-0 w-full rounded-md flex items-center justify-center text-[14px] leading-[22px] font-sans font-semibold tabular-nums whitespace-nowrap text-center transition-colors underline decoration-dotted decoration-amber-300/70 underline-offset-[3px] hover:bg-amber-900/35 active:scale-[0.98] ${
+                          className={`h-[22px] shrink-0 w-full rounded-md flex items-center justify-center ${
+                            reelsUI.length >= 4
+                              ? 'text-[12.5px] sm:text-[14px]'
+                              : 'text-[14px]'
+                          } leading-[22px] font-sans font-semibold tabular-nums whitespace-nowrap text-center transition-colors underline decoration-dotted decoration-amber-300/70 underline-offset-[3px] hover:bg-amber-900/35 active:scale-[0.98] ${
                             isColPulsing
                               ? 'text-yellow-200'
                               : 'text-amber-200/95 hover:text-amber-100'
@@ -13932,311 +15214,390 @@ export default function App() {
                           </button>
                         </div>
 
-                        {/* Thin brass outer column frame + calm deep-navy cells + side brackets for Night window */}
+                        {/* Column Track: Real Drum (slots 0..ring.length-1) + Dark Woodgrain Shortened Tail (rowIdx >= ring.length) */}
                         <div
                           style={{
-                            gridTemplateRows: `repeat(${ring.length}, minmax(0, 1fr))`,
+                            gridTemplateRows: `repeat(${maxReelLen}, minmax(0, 1fr))`,
                           }}
-                          className={`relative flex-1 min-h-0 grid gap-[2px] p-[3px] rounded-xl border bg-[#09111f]/90 transition-all ${
-                            isColPulseUp
-                              ? 'animate-ws-col-up border-[#fef08a] ring-1 ring-amber-200/75 shadow-[0_0_14px_rgba(254,240,138,0.48),inset_0_0_10px_rgba(254,240,138,0.16)]'
-                              : isColPulseDown
-                                ? 'animate-ws-col-down border-[#fef08a] ring-1 ring-amber-200/75 shadow-[0_0_14px_rgba(254,240,138,0.48),inset_0_0_10px_rgba(254,240,138,0.16)]'
-                                : 'border-[#c99b43]/55'
-                          }`}>
-                          {isColPulsing && workshopColumnPulse && (
-                            <div
-                              key={workshopColumnPulse.nonce}
-                              aria-hidden="true"
-                              className={`pointer-events-none absolute inset-0 rounded-xl z-[4] ${
-                                isColPulseUp
-                                  ? 'animate-ws-sweep-up bg-gradient-to-t from-transparent via-amber-200/20 to-amber-100/35'
-                                  : 'animate-ws-sweep-down bg-gradient-to-b from-transparent via-amber-200/20 to-amber-100/35'
-                              }`}
-                            />
-                          )}
-                          {ring.map((slotObj, slotIdx) => {
-                            const partId = getSlotPartType(slotObj);
-                            const emberVal = getSlotEmberValue(slotObj);
-                            const visRow = visibleIndices.indexOf(slotIdx);
-                            const isVisible = visRow !== -1;
-
-                            const prevVisRow =
-                              slotIdx > 0
-                                ? visibleIndices.indexOf(slotIdx - 1)
-                                : -1;
-                            const nextVisRow =
-                              slotIdx < ring.length - 1
-                                ? visibleIndices.indexOf(slotIdx + 1)
-                                : -1;
-                            const contTop =
-                              isVisible &&
-                              prevVisRow !== -1 &&
-                              visRow === (prevVisRow + 1) % NUM_ROWS;
-                            const contBot =
-                              isVisible &&
-                              nextVisRow !== -1 &&
-                              nextVisRow === (visRow + 1) % NUM_ROWS;
-
-                            const isPendingConfirmTarget =
-                              pendingShopReplaceUI?.col === col &&
-                              pendingShopReplaceUI?.slot === slotIdx &&
-                              activeShopItem !== null;
-                            const isPicked =
-                              (selectedPartPick?.source === 'reel' &&
-                                selectedPartPick.col === col &&
-                                selectedPartPick.slot === slotIdx) ||
-                              isPendingConfirmTarget;
-                            const evalRes = activeShopItem
-                              ? evaluatePartPlacement({
-                                  source: 'workshop',
-                                  partType: activeShopItem.partType,
-                                  targetCol: col,
-                                  targetSlotIdx: slotIdx,
-                                  reels: reelsUI,
-                                  coins: coinsUI,
-                                })
-                              : null;
-                            const pendingTransitionText =
-                              isPendingConfirmTarget && evalRes?.canPlace
-                                ? evalRes.actionType === 'upgrade'
-                                  ? evalRes.beforePartType === 'flame1'
-                                    ? '+1 → +2'
-                                    : evalRes.beforePartType === 'flame2'
-                                      ? '+2 → +3'
-                                      : evalRes.beforePartType === 'lens2'
-                                        ? '×2 → ×3'
-                                        : evalRes.beforePartType === 'lens3'
-                                          ? '×3 → ×4'
-                                          : evalRes.upgradeBadge ??
-                                            txt.pendingSlotConfirmBadge
-                                  : evalRes.beforePartType === 'ember' &&
-                                      activeShopItem?.partType === 'ember'
-                                    ? `+${evalRes.beforeEmberValue ?? emberVal} → +1`
-                                    : txt.pendingSlotConfirmBadge
-                                : null;
-                            const swapBlocked =
-                              !activeShopItem &&
-                              selectedPartPick?.source === 'reel' &&
-                              (selectedPartPick.col !== col ||
-                                selectedPartPick.slot !== slotIdx)
-                                ? !evaluateSlotSwap(
-                                    reelsUI,
-                                    {
-                                      col: selectedPartPick.col,
-                                      slotIdx: selectedPartPick.slot,
-                                    },
-                                    {col, slotIdx},
-                                  ).canSwap
-                                : false;
-                            const isUpgradePreview =
-                              evalRes?.intendedAction === 'upgrade' &&
-                              evalRes.canPlace;
-                            const isUpgradeInsufficient =
-                              evalRes?.intendedAction === 'upgrade' &&
-                              evalRes.reason === 'insufficient_coins';
-                            const isMaxTierSlot =
-                              evalRes?.reason === 'max_tier';
-                            const isReelCapSlot =
-                              evalRes?.reason === 'reel_cap' || swapBlocked;
-                            const isSamePartSlot =
-                              evalRes?.reason === 'already_same';
-                            const isRemoveLocked =
-                              activeWorkshopToolUI === 'remove' &&
-                              isMinLengthReel;
-                            const isFlashing = Boolean(
-                              flashSlots[`reel-${col}-${slotIdx}`],
-                            );
-                            const showCornerMarks = isPicked || isFlashing;
-
-                            return (
+                          className="flex-1 min-h-0 grid gap-[2px]">
+                          {/* Thin brass outer column frame wrapping ONLY existing slots */}
+                          <div
+                            style={{
+                              gridRow: `1 / span ${ring.length}`,
+                              gridTemplateRows: `repeat(${ring.length}, minmax(0, 1fr))`,
+                            }}
+                            className={`relative min-h-0 grid gap-[2px] p-[3px] rounded-xl border bg-[#09111f]/90 transition-all ${
+                              isColPulseUp
+                                ? 'animate-ws-col-up border-[#fef08a] ring-1 ring-amber-200/75 shadow-[0_0_14px_rgba(254,240,138,0.48),inset_0_0_10px_rgba(254,240,138,0.16)]'
+                                : isColPulseDown
+                                  ? 'animate-ws-col-down border-[#fef08a] ring-1 ring-amber-200/75 shadow-[0_0_14px_rgba(254,240,138,0.48),inset_0_0_10px_rgba(254,240,138,0.16)]'
+                                  : 'border-[#c99b43]/55'
+                            }`}>
+                            {isColPulsing && workshopColumnPulse && (
                               <div
-                                key={slotIdx}
-                                className="relative h-full min-h-0 flex">
-                                {/* Thin brass/ivory side brackets along column edges marking Night-window 3 slots */}
-                                {isVisible && (
-                                  <>
-                                    <span
-                                      aria-hidden="true"
-                                      style={{
-                                        top: contTop ? '-2px' : '1px',
-                                        bottom: contBot ? '-2px' : '1px',
-                                      }}
-                                      className={`absolute -left-[3px] w-[4px] pointer-events-none z-[3] border-l-[2px] transition-colors ${
-                                        isColPulsing
-                                          ? 'border-[#fef08a] shadow-[0_0_8px_rgba(254,240,138,0.85)]'
-                                          : 'border-[#e7c578]/85'
-                                      } ${
-                                        !contTop
-                                          ? 'border-t-[1.5px] rounded-tl-[3px]'
-                                          : ''
-                                      } ${
-                                        !contBot
-                                          ? 'border-b-[1.5px] rounded-bl-[3px]'
-                                          : ''
-                                      }`}
-                                    />
-                                    <span
-                                      aria-hidden="true"
-                                      style={{
-                                        top: contTop ? '-2px' : '1px',
-                                        bottom: contBot ? '-2px' : '1px',
-                                      }}
-                                      className={`absolute -right-[3px] w-[4px] pointer-events-none z-[3] border-r-[2px] transition-colors ${
-                                        isColPulsing
-                                          ? 'border-[#fef08a] shadow-[0_0_8px_rgba(254,240,138,0.85)]'
-                                          : 'border-[#e7c578]/85'
-                                      } ${
-                                        !contTop
-                                          ? 'border-t-[1.5px] rounded-tr-[3px]'
-                                          : ''
-                                      } ${
-                                        !contBot
-                                          ? 'border-b-[1.5px] rounded-br-[3px]'
-                                          : ''
-                                      }`}
-                                    />
-                                  </>
-                                )}
+                                key={workshopColumnPulse.nonce}
+                                aria-hidden="true"
+                                className={`pointer-events-none absolute inset-0 rounded-xl z-[4] ${
+                                  isColPulseUp
+                                    ? 'animate-ws-sweep-up bg-gradient-to-t from-transparent via-amber-200/20 to-amber-100/35'
+                                    : 'animate-ws-sweep-down bg-gradient-to-b from-transparent via-amber-200/20 to-amber-100/35'
+                                }`}
+                              />
+                            )}
+                            {ring.map((slotObj, slotIdx) => {
+                              const partId = getSlotPartType(slotObj);
+                              const emberVal = getSlotEmberValue(slotObj);
+                              const isGlassSlot = partId === 'glass';
+                              const slotValueBadge = getOpticalPartValueBadge(
+                                partId,
+                                emberVal,
+                              );
+                              const visRow = visibleIndices.indexOf(slotIdx);
+                              const isVisible = visRow !== -1;
 
-                                {/* Non-color-only 4 corner L-brackets / tick marks around selected/target slot */}
-                                {showCornerMarks && (
-                                  <div
-                                    aria-hidden="true"
-                                    data-testid={`workshop-corner-marks-${col}-${slotIdx}`}
-                                    className="absolute -inset-[2px] pointer-events-none z-20">
-                                    <span className="absolute top-0 left-0 w-2.5 h-2.5 border-t-[2.5px] border-l-[2.5px] border-white rounded-tl-[3px]" />
-                                    <span className="absolute top-0 right-0 w-2.5 h-2.5 border-t-[2.5px] border-r-[2.5px] border-white rounded-tr-[3px]" />
-                                    <span className="absolute bottom-0 left-0 w-2.5 h-2.5 border-b-[2.5px] border-l-[2.5px] border-white rounded-bl-[3px]" />
-                                    <span className="absolute bottom-0 right-0 w-2.5 h-2.5 border-b-[2.5px] border-r-[2.5px] border-white rounded-br-[3px]" />
-                                  </div>
-                                )}
+                              const prevVisRow =
+                                slotIdx > 0
+                                  ? visibleIndices.indexOf(slotIdx - 1)
+                                  : -1;
+                              const nextVisRow =
+                                slotIdx < ring.length - 1
+                                  ? visibleIndices.indexOf(slotIdx + 1)
+                                  : -1;
+                              const contTop =
+                                isVisible &&
+                                prevVisRow !== -1 &&
+                                visRow === (prevVisRow + 1) % NUM_ROWS;
+                              const contBot =
+                                isVisible &&
+                                nextVisRow !== -1 &&
+                                nextVisRow === (visRow + 1) % NUM_ROWS;
 
-                                <button
-                                  ref={(el) => {
-                                    workshopSlotRefs.current[
-                                      `${col}-${slotIdx}`
-                                    ] = el;
-                                  }}
-                                  type="button"
-                                  data-testid={`workshop-slot-${col}-${slotIdx}`}
-                                  data-slot-index={slotIdx}
-                                  data-visible-row={
-                                    isVisible ? visRow : undefined
-                                  }
-                                  data-selected={isPicked ? 'true' : undefined}
-                                  data-pending-confirm={
-                                    pendingTransitionText ? 'true' : undefined
-                                  }
-                                  aria-pressed={isPicked}
-                                  aria-label={`${slotIdx + 1}: ${formatPartDisplayName(lang, partId, emberVal)}`}
-                                  onClick={() =>
-                                    handleWorkshopSelectReelSlot(col, slotIdx)
-                                  }
-                                  style={{
-                                    backgroundColor: pendingTransitionText
-                                      ? '#1a1a10'
-                                      : '#0f1c30',
-                                  }}
-                                  className={`relative w-full h-full min-h-0 overflow-hidden p-0.5 rounded-lg flex items-center justify-center transition-all opacity-100 ${
-                                    isFlashing ? 'animate-slot-flash' : ''
-                                  } ${
-                                    pendingTransitionText
-                                      ? 'border-2 border-dashed border-amber-300 animate-pending-slot z-10'
-                                      : isPicked
-                                        ? 'border-2 border-[#fef08a] ring-2 ring-amber-200/85 shadow-[0_0_12px_rgba(254,240,138,0.65)] z-10'
-                                        : isRemoveLocked
-                                          ? 'border border-slate-700/60 opacity-65'
-                                          : isMaxTierSlot ||
-                                              isReelCapSlot ||
-                                              isSamePartSlot
-                                            ? 'border border-rose-400/75 opacity-80'
-                                            : isUpgradePreview
-                                              ? 'border border-emerald-300/85'
-                                              : isUpgradeInsufficient
-                                                ? 'border border-amber-400/60'
-                                                : isColPulsing && isVisible
-                                                  ? 'border border-[#e7c578]/80'
-                                                  : 'border border-[#1f3554] hover:border-[#c99b43]/75'
-                                  }`}>
-                                  <OpticalPartIcon
-                                    partId={partId}
-                                    emberValue={emberVal}
-                                    lang={lang}
-                                    className={`w-full h-full max-h-[46px] sm:max-h-[52px] ${
-                                      pendingTransitionText ? 'opacity-35' : ''
-                                    }`}
-                                  />
-                                  {pendingTransitionText && (
-                                    <span
-                                      data-testid={`pending-confirm-label-${col}-${slotIdx}`}
-                                      className="pointer-events-none absolute inset-x-0.5 top-1/2 -translate-y-1/2 z-[7] px-1 py-0.5 rounded-md bg-slate-950/95 border border-amber-300 text-amber-200 font-sans text-[10px] sm:text-[11px] font-black leading-none text-center tabular-nums shadow-[0_2px_8px_rgba(0,0,0,0.85)] whitespace-nowrap">
-                                      {pendingTransitionText}
-                                    </span>
+                              const isPendingConfirmTarget =
+                                pendingShopReplaceUI?.col === col &&
+                                pendingShopReplaceUI?.slot === slotIdx &&
+                                activeShopItem !== null;
+                              const isPicked =
+                                (selectedPartPick?.source === 'reel' &&
+                                  selectedPartPick.col === col &&
+                                  selectedPartPick.slot === slotIdx) ||
+                                isPendingConfirmTarget;
+                              const evalRes = activeShopItem
+                                ? evaluatePartPlacement({
+                                    source: 'workshop',
+                                    partType: activeShopItem.partType,
+                                    targetCol: col,
+                                    targetSlotIdx: slotIdx,
+                                    reels: reelsUI,
+                                    coins: coinsUI,
+                                  })
+                                : null;
+                              const pendingTransitionText =
+                                isPendingConfirmTarget && evalRes?.canPlace
+                                  ? evalRes.actionType === 'upgrade'
+                                    ? evalRes.beforePartType === 'flame1'
+                                      ? '+1→+2'
+                                      : evalRes.beforePartType === 'flame2'
+                                        ? '+2→+3'
+                                        : evalRes.beforePartType === 'lens2'
+                                          ? '×2→×3'
+                                          : evalRes.beforePartType === 'lens3'
+                                            ? '×3→×4'
+                                            : evalRes.upgradeBadge ??
+                                              txt.pendingSlotConfirmBadge
+                                    : evalRes.beforePartType === 'ember' &&
+                                        activeShopItem?.partType === 'ember'
+                                      ? `+${evalRes.beforeEmberValue ?? emberVal}→+1`
+                                      : txt.pendingSlotConfirmBadge
+                                  : null;
+                              const swapBlocked =
+                                !activeShopItem &&
+                                selectedPartPick?.source === 'reel' &&
+                                (selectedPartPick.col !== col ||
+                                  selectedPartPick.slot !== slotIdx)
+                                  ? !evaluateSlotSwap(
+                                      reelsUI,
+                                      {
+                                        col: selectedPartPick.col,
+                                        slotIdx: selectedPartPick.slot,
+                                      },
+                                      {col, slotIdx},
+                                    ).canSwap
+                                  : false;
+                              const isPlacePreview =
+                                evalRes?.intendedAction === 'place' &&
+                                evalRes.canPlace;
+                              const isUpgradePreview =
+                                evalRes?.intendedAction === 'upgrade' &&
+                                evalRes.canPlace;
+                              const isUpgradeInsufficient =
+                                evalRes?.intendedAction === 'upgrade' &&
+                                evalRes.reason === 'insufficient_coins';
+                              const isMaxTierSlot =
+                                evalRes?.reason === 'max_tier';
+                              const isReelCapSlot =
+                                evalRes?.reason === 'reel_cap' || swapBlocked;
+                              const isSamePartSlot =
+                                evalRes?.reason === 'already_same';
+                              const isRemoveLocked =
+                                activeWorkshopToolUI === 'remove' &&
+                                isMinLengthReel;
+                              const isFlashing = Boolean(
+                                flashSlots[`reel-${col}-${slotIdx}`],
+                              );
+                              const showCornerMarks = isPicked || isFlashing;
+
+                              return (
+                                <div
+                                  key={slotIdx}
+                                  className="relative h-full min-h-0 flex">
+                                  {/* Thin brass/ivory side brackets along column edges marking Night-window 3 slots */}
+                                  {isVisible && (
+                                    <>
+                                      <span
+                                        aria-hidden="true"
+                                        style={{
+                                          top: contTop ? '-2px' : '1px',
+                                          bottom: contBot ? '-2px' : '1px',
+                                        }}
+                                        className={`absolute -left-[3px] w-[4px] pointer-events-none z-[3] border-l-[2px] transition-colors ${
+                                          isColPulsing
+                                            ? 'border-[#fef08a] shadow-[0_0_8px_rgba(254,240,138,0.85)]'
+                                            : 'border-[#e7c578]/85'
+                                        } ${
+                                          !contTop
+                                            ? 'border-t-[1.5px] rounded-tl-[3px]'
+                                            : ''
+                                        } ${
+                                          !contBot
+                                            ? 'border-b-[1.5px] rounded-bl-[3px]'
+                                            : ''
+                                        }`}
+                                      />
+                                      <span
+                                        aria-hidden="true"
+                                        style={{
+                                          top: contTop ? '-2px' : '1px',
+                                          bottom: contBot ? '-2px' : '1px',
+                                        }}
+                                        className={`absolute -right-[3px] w-[4px] pointer-events-none z-[3] border-r-[2px] transition-colors ${
+                                          isColPulsing
+                                            ? 'border-[#fef08a] shadow-[0_0_8px_rgba(254,240,138,0.85)]'
+                                            : 'border-[#e7c578]/85'
+                                        } ${
+                                          !contTop
+                                            ? 'border-t-[1.5px] rounded-tr-[3px]'
+                                            : ''
+                                        } ${
+                                          !contBot
+                                            ? 'border-b-[1.5px] rounded-br-[3px]'
+                                            : ''
+                                        }`}
+                                      />
+                                    </>
                                   )}
-                                  {evalRes && !pendingTransitionText
-                                    ? (() => {
-                                        let badgeText = '';
-                                        let badgeClass = '';
-                                        if (evalRes.reason === 'reel_cap') {
-                                          badgeText = txt.slotBadgeCap;
-                                          badgeClass =
-                                            'bg-rose-950/95 border-rose-400/85 text-rose-200';
-                                        } else if (
-                                          evalRes.reason === 'max_tier' ||
-                                          evalRes.reason === 'already_same'
-                                        ) {
-                                          badgeText = txt.slotBadgeMax;
-                                          badgeClass =
-                                            'bg-slate-800/95 border-slate-500/80 text-slate-300';
-                                        } else if (
-                                          evalRes.intendedAction === 'place'
-                                        ) {
-                                          badgeText = '＋';
-                                          badgeClass = evalRes.canPlace
-                                            ? 'bg-emerald-400 border-emerald-100 text-slate-950 shadow-sm'
-                                            : 'bg-amber-950/85 border-amber-500/50 text-amber-200/75 opacity-75';
-                                        } else if (
-                                          evalRes.intendedAction === 'upgrade'
-                                        ) {
-                                          badgeText = '▲';
-                                          badgeClass = evalRes.canPlace
-                                            ? 'bg-amber-300 border-yellow-100 text-slate-950 shadow-sm'
-                                            : 'bg-amber-950/85 border-amber-500/50 text-amber-200/75 opacity-75';
-                                        } else if (
-                                          evalRes.intendedAction === 'replace'
-                                        ) {
-                                          badgeText = evalRes.canPlace
-                                            ? '↔'
-                                            : txt.insufficientShort;
-                                          badgeClass = evalRes.canPlace
-                                            ? 'bg-sky-300 border-sky-100 text-slate-950 shadow-sm'
-                                            : 'bg-rose-950/95 border-rose-400/75 text-rose-200';
-                                        }
-                                        if (!badgeText) return null;
-                                        return (
-                                          <span
-                                            data-testid={`slot-action-badge-${col}-${slotIdx}`}
-                                            data-action-type={
-                                              evalRes.actionType
+
+                                  {/* Non-color-only 4 corner L-brackets / tick marks around selected/target slot */}
+                                  {showCornerMarks && (
+                                    <div
+                                      aria-hidden="true"
+                                      data-testid={`workshop-corner-marks-${col}-${slotIdx}`}
+                                      className="absolute -inset-[2px] pointer-events-none z-20">
+                                      <span className="absolute top-0 left-0 w-2.5 h-2.5 border-t-[2.5px] border-l-[2.5px] border-white rounded-tl-[3px]" />
+                                      <span className="absolute top-0 right-0 w-2.5 h-2.5 border-t-[2.5px] border-r-[2.5px] border-white rounded-tr-[3px]" />
+                                      <span className="absolute bottom-0 left-0 w-2.5 h-2.5 border-b-[2.5px] border-l-[2.5px] border-white rounded-bl-[3px]" />
+                                      <span className="absolute bottom-0 right-0 w-2.5 h-2.5 border-b-[2.5px] border-r-[2.5px] border-white rounded-br-[3px]" />
+                                    </div>
+                                  )}
+
+                                  <button
+                                    ref={(el) => {
+                                      workshopSlotRefs.current[
+                                        `${col}-${slotIdx}`
+                                      ] = el;
+                                    }}
+                                    type="button"
+                                    data-testid={`workshop-slot-${col}-${slotIdx}`}
+                                    data-slot-index={slotIdx}
+                                    data-slot-empty={
+                                      isGlassSlot ? 'true' : 'false'
+                                    }
+                                    data-visible-row={
+                                      isVisible ? visRow : undefined
+                                    }
+                                    data-selected={isPicked ? 'true' : undefined}
+                                    data-pending-confirm={
+                                      pendingTransitionText ? 'true' : undefined
+                                    }
+                                    aria-pressed={isPicked}
+                                    aria-label={`${slotIdx + 1}: ${formatPartDisplayName(lang, partId, emberVal)}`}
+                                    onClick={() =>
+                                      handleWorkshopSelectReelSlot(col, slotIdx)
+                                    }
+                                    style={
+                                      pendingTransitionText
+                                        ? {backgroundColor: '#1a1a10'}
+                                        : isGlassSlot
+                                          ? {
+                                              backgroundColor: '#0e1d36',
+                                              backgroundImage:
+                                                'repeating-linear-gradient(135deg, rgba(148,185,232,0.10) 0px, rgba(148,185,232,0.10) 3px, transparent 3px, transparent 8px)',
                                             }
-                                            data-reason={evalRes.reason}
-                                            className={`pointer-events-none absolute top-[2px] left-[2px] z-[5] h-[14px] px-[3.5px] rounded-[4px] border font-sans text-[9px] font-black leading-none flex items-center justify-center whitespace-nowrap ${badgeClass}`}>
-                                            {badgeText}
-                                          </span>
-                                        );
-                                      })()
-                                    : swapBlocked && (
+                                          : {backgroundColor: '#0f1c30'}
+                                    }
+                                    className={`relative w-full h-full min-h-0 overflow-hidden p-0.5 rounded-lg flex items-center justify-center transition-all opacity-100 ${
+                                      isFlashing ? 'animate-slot-flash' : ''
+                                    } ${
+                                      pendingTransitionText
+                                        ? 'border-2 border-dashed border-amber-300 animate-pending-slot z-10'
+                                        : isPicked
+                                          ? 'border-2 border-[#fef08a] ring-2 ring-amber-200/85 shadow-[0_0_12px_rgba(254,240,138,0.65)] z-10'
+                                          : isRemoveLocked
+                                            ? 'border border-slate-700/60 opacity-65'
+                                            : isMaxTierSlot ||
+                                                isReelCapSlot ||
+                                                isSamePartSlot
+                                              ? 'border border-rose-400/75 opacity-80'
+                                              : isUpgradePreview
+                                                ? 'border border-amber-300/90'
+                                                : isPlacePreview
+                                                  ? 'border border-emerald-300/85'
+                                                  : isUpgradeInsufficient
+                                                    ? 'border border-amber-400/60'
+                                                    : isColPulsing && isVisible
+                                                      ? 'border border-[#e7c578]/80'
+                                                      : isGlassSlot
+                                                        ? 'border border-[#335076] hover:border-[#c99b43]/80'
+                                                        : 'border border-[#1f3554] hover:border-[#c99b43]/75'
+                                    }`}>
+                                    <OpticalPartIcon
+                                      partId={partId}
+                                      emberValue={emberVal}
+                                      hideValueBadge={true}
+                                      lang={lang}
+                                      className={`w-full h-full max-h-[44px] sm:max-h-[50px] ${
+                                        pendingTransitionText
+                                          ? 'opacity-30'
+                                          : isGlassSlot
+                                            ? 'opacity-75'
+                                            : ''
+                                      }`}
+                                    />
+                                    {/* Current value badge anchored cleanly at bottom-right so it NEVER collides with top-left outcome pills */}
+                                    {slotValueBadge &&
+                                      !pendingTransitionText && (
                                         <span
-                                          data-testid={`slot-action-badge-${col}-${slotIdx}`}
-                                          className="pointer-events-none absolute top-[2px] left-[2px] z-[5] h-[14px] px-[3.5px] rounded-[4px] border bg-rose-950/95 border-rose-400/85 text-rose-200 font-sans text-[9px] font-black leading-none flex items-center justify-center whitespace-nowrap">
-                                          {txt.slotBadgeCap}
+                                          data-testid={`slot-value-badge-${col}-${slotIdx}`}
+                                          style={{color: slotValueBadge.color}}
+                                          className="pointer-events-none absolute bottom-0.5 right-0.5 z-[4] px-1 py-[1.5px] rounded-[4px] bg-[#07111f]/95 border border-white/25 font-sans text-[10px] sm:text-[11px] font-black leading-none tabular-nums whitespace-nowrap shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
+                                          {slotValueBadge.text}
                                         </span>
                                       )}
-                                </button>
-                              </div>
-                            );
-                          })}
+                                    {pendingTransitionText && (
+                                      <span
+                                        data-testid={`pending-confirm-label-${col}-${slotIdx}`}
+                                        className="pointer-events-none absolute inset-x-0.5 top-1/2 -translate-y-1/2 z-[7] px-1 py-0.5 rounded-md bg-slate-950/95 border border-amber-300 text-amber-200 font-sans text-[10px] sm:text-[11px] font-black leading-none text-center tabular-nums shadow-[0_2px_8px_rgba(0,0,0,0.85)] whitespace-nowrap">
+                                        {pendingTransitionText}
+                                      </span>
+                                    )}
+                                    {evalRes && !pendingTransitionText
+                                      ? (() => {
+                                          let badgeText = '';
+                                          let badgeClass = '';
+                                          if (evalRes.reason === 'reel_cap') {
+                                            badgeText = txt.slotBadgeCap;
+                                            badgeClass =
+                                              'bg-rose-950/95 border-rose-400/85 text-rose-200';
+                                          } else if (
+                                            evalRes.reason === 'max_tier'
+                                          ) {
+                                            badgeText = txt.slotBadgeMax;
+                                            badgeClass =
+                                              'bg-slate-800/95 border-slate-500/80 text-slate-300';
+                                          } else if (
+                                            evalRes.reason === 'already_same'
+                                          ) {
+                                            badgeText =
+                                              txt.workshopSamePartBadge;
+                                            badgeClass =
+                                              'bg-slate-800/95 border-slate-500/80 text-slate-300';
+                                          } else if (
+                                            evalRes.intendedAction === 'place'
+                                          ) {
+                                            badgeText = '＋';
+                                            badgeClass = evalRes.canPlace
+                                              ? 'bg-emerald-400 border-emerald-100 text-slate-950 shadow-sm'
+                                              : 'bg-amber-950/85 border-amber-500/50 text-amber-200/75 opacity-75';
+                                          } else if (
+                                            evalRes.intendedAction === 'upgrade'
+                                          ) {
+                                            const nextVal =
+                                              evalRes.afterPartType
+                                                ? getOpticalPartValueBadge(
+                                                    evalRes.afterPartType,
+                                                  )?.text
+                                                : null;
+                                            badgeText = nextVal
+                                              ? `▲ ${nextVal}`
+                                              : '▲';
+                                            badgeClass = evalRes.canPlace
+                                              ? 'bg-amber-300 border-yellow-100 text-slate-950 shadow-sm'
+                                              : 'bg-amber-950/85 border-amber-500/50 text-amber-200/75 opacity-75';
+                                          } else if (
+                                            evalRes.intendedAction === 'replace'
+                                          ) {
+                                            badgeText = evalRes.canPlace
+                                              ? '↔'
+                                              : txt.insufficientShort;
+                                            badgeClass = evalRes.canPlace
+                                              ? 'bg-sky-300 border-sky-100 text-slate-950 shadow-sm'
+                                              : 'bg-rose-950/95 border-rose-400/75 text-rose-200';
+                                          }
+                                          if (!badgeText) return null;
+                                          return (
+                                            <span
+                                              data-testid={`slot-action-badge-${col}-${slotIdx}`}
+                                              data-action-type={
+                                                evalRes.actionType
+                                              }
+                                              data-intended-action={
+                                                evalRes.intendedAction
+                                              }
+                                              data-reason={evalRes.reason}
+                                              className={`pointer-events-none absolute top-0.5 left-0.5 z-[5] px-1 py-0.5 rounded-[4px] border font-sans text-[9px] font-black leading-none tabular-nums flex items-center justify-center whitespace-nowrap ${badgeClass}`}>
+                                              {badgeText}
+                                            </span>
+                                          );
+                                        })()
+                                      : swapBlocked && (
+                                          <span
+                                            data-testid={`slot-action-badge-${col}-${slotIdx}`}
+                                            className="pointer-events-none absolute top-0.5 left-0.5 z-[5] px-1 py-0.5 rounded-[4px] border bg-rose-950/95 border-rose-400/85 text-rose-200 font-sans text-[9px] font-black leading-none flex items-center justify-center whitespace-nowrap">
+                                            {txt.slotBadgeCap}
+                                          </span>
+                                        )}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Shortened-column tail (rowIdx >= ring.length): reveals recessed dark workshop woodgrain (NO navy socket, NO hatching, NO button chrome) */}
+                          {ring.length < maxReelLen && (
+                            <div
+                              aria-hidden="true"
+                              data-testid={`workshop-shortened-tail-${col}`}
+                              data-missing-slots={maxReelLen - ring.length}
+                              style={{
+                                gridRow: `${ring.length + 1} / span ${maxReelLen - ring.length}`,
+                                backgroundColor: 'rgba(18, 10, 5, 0.42)',
+                                backgroundImage:
+                                  'repeating-linear-gradient(90deg, rgba(46, 26, 14, 0.32) 0px, rgba(46, 26, 14, 0.32) 3px, transparent 3px, transparent 18px, rgba(16, 9, 5, 0.28) 18px, rgba(16, 9, 5, 0.28) 21px, transparent 21px, transparent 42px)',
+                                boxShadow:
+                                  'inset 0 3px 8px rgba(0, 0, 0, 0.48)',
+                              }}
+                              className="pointer-events-none select-none rounded-xl"
+                            />
+                          )}
                         </div>
                       </div>
                     );
@@ -15606,6 +16967,10 @@ export default function App() {
           isNewBest: false,
           newlyUnlockedRoughSeas: false,
         };
+        const cumulativeStranded = Math.max(
+          0,
+          Math.trunc(vr.totalStranded || 0),
+        );
         const keeperTitleText = getKeeperTitleLabel(lang, vr.keeperTitleKey);
 
         return (
@@ -15664,8 +17029,10 @@ export default function App() {
                 </div>
               )}
 
-              <p className="text-xs sm:text-sm text-emerald-100 text-center line-clamp-2 [@media(max-height:450px)]:hidden">
-                {txt.victorySubtitle}
+              <p
+                data-testid="victory-subtitle"
+                className="w-full text-xs sm:text-sm text-emerald-100 text-center whitespace-normal break-words leading-relaxed [@media(max-height:450px)]:hidden">
+                {formatVictorySubtitle(lang, cumulativeStranded)}
               </p>
 
               {/* 6 Voyage Result Metrics */}
@@ -15689,7 +17056,7 @@ export default function App() {
                     {txt.metricStranded}
                   </div>
                   <div className="text-sm font-black text-rose-200">
-                    {vr.totalStranded}
+                    {cumulativeStranded}
                   </div>
                 </div>
                 <div
